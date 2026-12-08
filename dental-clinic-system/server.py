@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Dental clinic web system: Python standard library + SQLite, no installs needed.
+Run: python3 server.py   (then open http://localhost:8000)"""
+import sqlite3, json, os, sys, re, secrets, hashlib, hmac, time, uuid, socket
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from http.cookies import SimpleCookie
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.environ.get('DATA_DIR', BASE); os.makedirs(DATA, exist_ok=True)
+DB = os.path.join(DATA, 'clinic.db')
+PROXY = os.environ.get('TRUST_PROXY') == '1'  # set to 1 when behind a host/proxy that terminates HTTPS
+FAILS = {}
+ROLES = {'admin', 'receptionist', 'dentist'}
+ALL = ROLES
+READ = {'expenses': {'admin'}}  # every other collection: any signed-in role
+WRITE = {'patients': ALL, 'appts': ALL, 'pay': {'admin', 'receptionist'}, 'staff': {'admin'}, 'expenses': {'admin'}}
+
+class ApiErr(Exception):
+    def __init__(s, code, msg): s.code, s.msg = code, msg
+
+def conn():
+    c = sqlite3.connect(DB, timeout=10, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    c.execute('pragma journal_mode=wal')
+    return c
+
+def hp(pw, salt=None):
+    salt = salt or secrets.token_hex(8)
+    return salt + '$' + hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), 200000).hex()
+
+def chk(pw, stored):
+    return hmac.compare_digest(hp(pw, stored.split('$')[0]), stored)
+
+def init():
+    c = conn()
+    c.executescript('''create table if not exists users(id text primary key, username text unique, name text, role text, pw text);
+    create table if not exists sessions(token text primary key, uid text, created real);
+    create table if not exists docs(col text, id text, data text, primary key(col,id));''')
+    if not c.execute('select 1 from users').fetchone():
+        pw = os.environ.get('CLINIC_ADMIN_PW') or secrets.token_urlsafe(8)
+        c.execute('insert into users values(?,?,?,?,?)', ('admin0000001', 'admin', 'Clinic Admin', 'admin', hp(pw)))
+        c.execute('insert into docs values(?,?,?)', ('staff', 'admin0000001', json.dumps({'name': 'Clinic Admin', 'role': 'admin'})))
+        print(f'\n*** First run: sign in with username "admin" and password "{pw}" (change it under Staff) ***\n')
+    return c
+
+def overlap(c, aid, n):
+    for k in ('dentistId', 'date', 'start', 'dur'):
+        if not n.get(k): raise ValueError('missing ' + k)
+    if n.get('status') == 'cancelled': return
+    h, m = n['start'].split(':'); s = int(h) * 60 + int(m); e = s + int(n['dur'])
+    for r in c.execute("select id,data from docs where col='appts'"):
+        a = json.loads(r['data'])
+        if r['id'] == aid or a.get('status') == 'cancelled' or a.get('dentistId') != n['dentistId'] or a.get('date') != n['date']: continue
+        h2, m2 = a['start'].split(':'); s2 = int(h2) * 60 + int(m2)
+        if s2 < e and s < s2 + int(a['dur']):
+            raise ApiErr(409, 'Double booking: this dentist already has an appointment overlapping that time.')
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def ip(self):
+        return (self.headers.get('X-Forwarded-For', '').split(',')[0].strip() if PROXY else '') or self.client_address[0]
+    def https(self):
+        return PROXY and self.headers.get('X-Forwarded-Proto') == 'https'
+    def out(self, code, obj=None, ctype='application/json', cookie=None, raw=None, extra=None):
+        b = raw if raw is not None else json.dumps(obj).encode()
+        self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(b)))
+        self.send_header('Cache-Control', 'no-store'); self.send_header('X-Content-Type-Options', 'nosniff')
+        if self.https(): self.send_header('Strict-Transport-Security', 'max-age=31536000')
+        for k, v in (extra or {}).items(): self.send_header(k, v)
+        if cookie: self.send_header('Set-Cookie', cookie + ('; Secure' if self.https() else ''))
+        self.end_headers(); self.wfile.write(b)
+    def body(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 200000 or self.headers.get('Content-Type', '').split(';')[0] != 'application/json': raise ValueError
+        d = json.loads(self.rfile.read(n) or b'{}')
+        if not isinstance(d, dict): raise ValueError
+        return d
+    def user(self, c):
+        m = SimpleCookie(self.headers.get('Cookie', '')).get('sid')
+        if not m: return None
+        return c.execute('select u.* from sessions s join users u on u.id=s.uid where s.token=? and s.created>?', (m.value, time.time() - 14 * 86400)).fetchone()
+    def go(self, m):
+        try: self.route(m)
+        except ApiErr as e: self.out(e.code, {'error': e.msg})
+        except (ValueError, KeyError, TypeError): self.out(400, {'error': 'Invalid data'})
+    def do_GET(s): s.go('GET')
+    def do_POST(s): s.go('POST')
+    def do_PUT(s): s.go('PUT')
+    def do_PATCH(s): s.go('PATCH')
+    def do_DELETE(s): s.go('DELETE')
+    def route(self, m):
+        p = self.path.split('?')[0]
+        if m == 'GET' and p in ('/', '/index.html'):
+            return self.out(200, ctype='text/html; charset=utf-8', raw=open(os.path.join(BASE, 'index.html'), 'rb').read())
+        if p == '/healthz': return self.out(200, {'ok': 1})
+        c = conn()
+        if p == '/api/login' and m == 'POST':
+            k = self.ip(); n, t0 = FAILS.get(k, (0, time.time()))
+            if time.time() - t0 > 600: n, t0 = 0, time.time()
+            if n >= 8: raise ApiErr(429, 'Too many attempts. Try again in a few minutes.')
+            b = self.body(); r = c.execute('select * from users where username=?', (str(b.get('username', '')).strip().lower(),)).fetchone()
+            if not r or not chk(str(b.get('password', '')), r['pw']): FAILS[k] = (n + 1, t0); time.sleep(1); raise ApiErr(403, 'Wrong username or password')
+            FAILS.pop(k, None); t = secrets.token_urlsafe(32); c.execute('insert into sessions values(?,?,?)', (t, r['id'], time.time()))
+            return self.out(200, {'ok': 1}, cookie=f'sid={t}; HttpOnly; SameSite=Lax; Path=/; Max-Age=1209600')
+        u = self.user(c)
+        if not u: raise ApiErr(401, 'Sign in required')
+        role = u['role']
+        if p == '/api/logout' and m == 'POST':
+            c.execute('delete from sessions where uid=?', (u['id'],)); return self.out(200, {'ok': 1}, cookie='sid=; Max-Age=0; Path=/')
+        if p == '/api/password' and m == 'POST':
+            b = self.body()
+            if not chk(str(b['old']), u['pw']): raise ApiErr(403, 'Current password is wrong')
+            if len(str(b['new'])) < 8: raise ApiErr(400, 'New password must be at least 8 characters')
+            c.execute('update users set pw=? where id=?', (hp(str(b['new'])), u['id'])); return self.out(200, {'ok': 1})
+        if p == '/api/backup' and m == 'GET':
+            if role != 'admin': raise ApiErr(403, 'Admins only')
+            import tempfile
+            with tempfile.TemporaryDirectory() as d:
+                f = os.path.join(d, 'b.db'); dst = sqlite3.connect(f); c.backup(dst); dst.close(); raw = open(f, 'rb').read()
+            return self.out(200, ctype='application/octet-stream', raw=raw, extra={'Content-Disposition': 'attachment; filename="clinic-backup-%s.db"' % time.strftime('%Y%m%d')})
+        if p == '/api/me': return self.out(200, {'id': u['id'], 'name': u['name'], 'role': role})
+        if p == '/api/users' and m == 'POST':
+            if role != 'admin': raise ApiErr(403, 'Admins only')
+            b = self.body(); un = str(b['username']).strip().lower(); nm = str(b['name']).strip()[:80]
+            if not re.fullmatch(r'[a-z0-9._-]{3,30}', un) or len(str(b['password'])) < 6 or b['role'] not in ROLES or not nm:
+                raise ApiErr(400, 'Check name, username (3+ letters/digits), password (6+) and role')
+            uid = uuid.uuid4().hex[:12]
+            try: c.execute('insert into users values(?,?,?,?,?)', (uid, un, nm, b['role'], hp(str(b['password']))))
+            except sqlite3.IntegrityError: raise ApiErr(400, 'Username already taken')
+            c.execute('insert into docs values(?,?,?)', ('staff', uid, json.dumps({'name': nm, 'role': b['role']})))
+            return self.out(200, {'id': uid})
+        mt = re.fullmatch(r'/api/col/(\w+)', p)
+        if mt and m == 'GET':
+            col = mt.group(1)
+            if col not in WRITE or role not in READ.get(col, ALL): raise ApiErr(403, 'Not allowed')
+            return self.out(200, [{'id': r['id'], 'data': json.loads(r['data'])} for r in c.execute('select id,data from docs where col=?', (col,))])
+        mt = re.fullmatch(r'/api/doc/(\w+)/([\w-]{1,40})', p)
+        if mt and m in ('PUT', 'PATCH', 'DELETE'):
+            col, did = mt.groups()
+            if col not in WRITE or role not in WRITE[col] or (col == 'appts' and role == 'dentist' and m == 'DELETE'): raise ApiErr(403, 'Not allowed')
+            b = self.body() if m != 'DELETE' else {}
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                row = c.execute('select data from docs where col=? and id=?', (col, did)).fetchone(); old = json.loads(row[0]) if row else None
+                if m == 'DELETE':
+                    if col == 'staff':
+                        if did == u['id']: raise ApiErr(400, 'You cannot remove yourself')
+                        c.execute('delete from users where id=?', (did,)); c.execute('delete from sessions where uid=?', (did,))
+                    if col == 'appts': c.execute("delete from docs where col='pay' and id=?", (did,))
+                    c.execute('delete from docs where col=? and id=?', (col, did))
+                else:
+                    new = b if m == 'PUT' else {**(old or {}), **b}
+                    if col == 'appts':
+                        if role == 'dentist':
+                            if not old or old.get('dentistId') != u['id']: raise ApiErr(403, 'Not your appointment')
+                            new = {**old, 'status': b.get('status', old['status']), 'notes': b.get('notes', old.get('notes', ''))}
+                        overlap(c, did, new)
+                    if col == 'staff':
+                        if new.get('role') not in ROLES: raise ApiErr(400, 'Invalid role')
+                        if did == u['id'] and new['role'] != 'admin': raise ApiErr(400, 'You cannot change your own role')
+                        c.execute('update users set role=?, name=? where id=?', (new['role'], new.get('name', ''), did))
+                    c.execute('insert or replace into docs values(?,?,?)', (col, did, json.dumps(new)))
+                c.execute('COMMIT')
+            except BaseException:
+                c.execute('ROLLBACK'); raise
+            return self.out(200, {'ok': 1})
+        raise ApiErr(404, 'Not found')
+
+if __name__ == '__main__':
+    c = init()
+    if len(sys.argv) == 3 and sys.argv[1] == 'setpw':
+        import getpass
+        pw = getpass.getpass('New password: '); c.execute('update users set pw=? where username=?', (hp(pw), sys.argv[2].lower())); print('Updated.'); sys.exit()
+    host, port = os.environ.get('HOST', '0.0.0.0'), int(os.environ.get('PORT', 8000))
+    try: s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('10.255.255.255', 1)); ip = s.getsockname()[0]
+    except Exception: ip = 'this-computer-ip'
+    print(f'Clinic system running.\n  On this computer: http://localhost:{port}\n  From other devices on the clinic Wi-Fi: http://{ip}:{port}')
+    ThreadingHTTPServer((host, port), H).serve_forever()

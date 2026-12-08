@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dental Clinic System</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f4f7f9;--card:#fff;--tx:#17212b;--mu:#667585;--ac:#0b7a75;--ac2:#e0f2f1;--bd:#dbe2e9;--bad:#c0392b;--ok:#1e8449;--wn:#b9770e;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1519;--card:#18222a;--tx:#e8eef3;--mu:#92a2af;--ac:#3ec4bb;--ac2:#17343a;--bd:#2a3844;--bad:#ef7b6d;--ok:#5ccf8c;--wn:#e5b04f;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1519;--card:#18222a;--tx:#e8eef3;--mu:#92a2af;--ac:#3ec4bb;--ac2:#17343a;--bd:#2a3844;--bad:#ef7b6d;--ok:#5ccf8c;--wn:#e5b04f;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--bd);padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;top:env(safe-area-inset-top,0px);z-index:5}
+header h1{font-size:17px;margin:0 8px 0 0;color:var(--ac)}nav{display:flex;gap:4px;flex-wrap:wrap}
+.who{margin-left:auto;color:var(--mu);font-size:13px}
+button,input,select,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:7px 10px}
+button{cursor:pointer}button.on,button.pr{background:var(--ac);color:#fff;border-color:var(--ac)}button.x{color:var(--bad)}
+main{padding:14px;max-width:1100px;margin:auto}.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.sp{flex:1}
+h2{font-size:18px;margin:0 0 10px}h3{margin:0 0 10px}small,.mu{color:var(--mu)}
+.ap{border:1px solid var(--bd);border-left:5px solid var(--mu);border-radius:8px;padding:8px 10px;margin-bottom:8px;cursor:pointer;background:var(--card);position:relative}
+.ap small{display:block}.ap .b{position:absolute;right:8px;top:8px;font-size:11px;text-transform:uppercase;color:var(--mu)}
+.s-confirmed{border-left-color:var(--ac)}.s-done{border-left-color:var(--ok)}.s-cancelled{opacity:.55;text-decoration:line-through}.s-noshow{border-left-color:var(--bad)}
+.wk{display:grid;grid-template-columns:repeat(7,minmax(150px,1fr));gap:8px;overflow-x:auto}.wk h4{margin:0 0 6px;font-size:13px}.wk .t h4{color:var(--ac)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--bd);vertical-align:top}th{font-size:12px;color:var(--mu);text-transform:uppercase}tr[data-a]{cursor:pointer}
+.sc{overflow-x:auto}.kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}.kp div{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px}.kp b{display:block;font-size:20px}
+.pos{color:var(--ok)}.neg{color:var(--bad)}.bal{color:var(--wn)}
+.hb{background:var(--ac2);border-radius:6px;height:14px;margin-top:3px}.hb i{display:block;height:100%;background:var(--ac);border-radius:6px}
+#modal{position:fixed;inset:0;background:#0008;z-index:20;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:16px}#modal[hidden]{display:none}
+#modal>div{background:var(--card);border-radius:14px;padding:16px;width:100%;max-width:520px}
+label{display:block;margin-bottom:9px;font-size:13px;color:var(--mu)}label>*{display:block;width:100%;margin-top:3px}.r2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#err{color:var(--bad);min-height:20px;font-size:13px}.bi{fill:var(--ac)}.be{fill:var(--bad)}svg text{fill:var(--mu);font-size:11px}
+</style></head><body>
+<header><h1>Dental Clinic</h1><nav id="nav"></nav><span class="who" id="who"></span><button id="lo" hidden>Log out</button></header>
+<main id="main"><p class="mu">Loading…</p></main><div id="modal" hidden></div>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const P=n=>'₱'+(+n||0).toLocaleString('en',{minimumFractionDigits:2,maximumFractionDigits:2});
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const today=iso(new Date()),addD=(s,n)=>{const d=new Date(s+'T00:00');d.setDate(d.getDate()+n);return iso(d)};
+const mins=t=>{const[h,m]=t.split(':');return+h*60+ +m},hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36);
+const ST=['booked','confirmed','done','cancelled','no-show'],PROCS=['Check-up','Cleaning','Filling','Extraction','Root canal','Crown','Braces adjustment','Whitening','X-ray','Denture'];
+const CATS=['Supplies','Rent','Utilities','Salaries','Equipment','Lab fees','Other'],METH=['Cash','Card','GCash','Bank transfer'];
+const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+let S={staff:[],patients:[],appts:[],pay:[],exp:[]},db,me,isAdm=false,role=null,ready=false,expSub=false;
+let tab='',view='day',date=today,q='',pid=null,rm=today.slice(0,7),ry=+today.slice(0,4),mine=null,pf='all';
+const pn=a=>(S.patients.find(p=>p.id===a.patientId)||{}).name||a.patientName||'?';
+const payOf=id=>(S.pay.find(p=>p.id===id)||{}).paid||0;
+const opts=(arr,sel)=>arr.map(x=>`<option${x===sel?' selected':''}>${esc(x)}</option>`).join('');
+const sum=(arr,f)=>arr.reduce((t,x,i)=>t+(+f(x,i)||0),0);
+const TABS={cal:'Appointments',pat:'Patients',pay:'Payments',exp:'Expenses',rep:'Reports',staff:'Staff'};
+const ALLOW={admin:['rep','cal','pat','pay','exp','staff'],receptionist:['cal','pat','pay'],dentist:['cal','pat']};
+function openModal(h){const m=$('#modal');m.innerHTML='<div>'+h+'</div>';m.hidden=false}
+function closeModal(){$('#modal').hidden=true;$('#modal').innerHTML=''}
+function err(t){const e=$('#err');if(e)e.textContent=t}
+const arm=e=>{if(e.dataset.armed)return false;e.dataset.armed=1;e.textContent='Confirm?';return true};
+
+function sub(n,k){db.collection(n).onSnapshot(s=>{S[k]=s.docs.map(d=>({id:d.id,...d.data()}));if(k==='staff')ready=true;paint()},()=>{ready=true;paint()})}
+function paint(){
+  if(!ready)return;
+  role=isAdm?'admin':(S.staff.find(s=>s.id===me.id)||{}).role||null;
+  if(role==='admin'&&!expSub){expSub=true;sub('expenses','exp')}
+  $('#who').textContent=me.name?me.name+(role?' · '+role:''):(role||'');
+  if(!role){$('#nav').innerHTML='';$('#main').innerHTML='<div class="card"><h2>No access yet</h2><p>Your account has not been given a role. Ask the clinic admin to add you under Staff as a dentist or receptionist.</p></div>';return}
+  const t=ALLOW[role];if(!t.includes(tab))tab=t[0];
+  if(mine===null)mine=role==='dentist';
+  $('#nav').innerHTML=t.map(k=>`<button data-a="tab" data-v="${k}" class="${k===tab?'on':''}">${TABS[k]}</button>`).join('');
+  if(tab==='pat'&&document.activeElement&&document.activeElement.id==='q')return;
+  $('#main').innerHTML=({cal:vCal,pat:vPat,pay:vPay,exp:vExp,rep:vRep,staff:vStaff})[tab]();
+}
+/* ---------- Appointments ---------- */
+const card=a=>`<div class="ap s-${a.status.replace('-','')}" data-a="appt" data-id="${a.id}"><b>${a.start}–${hm(mins(a.start)+a.dur)}</b> ${esc(pn(a))}<small>${esc(a.proc)} · ${esc(a.dentistName)}</small><span class="b">${a.status}</span></div>`;
+function vCal(){
+  const wk=view==='week',mo=wk?addD(date,-((new Date(date+'T00:00').getDay()+6)%7)):date;
+  let L=S.appts.filter(a=>(!mine||a.dentistId===me.id)).sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
+  let body;
+  if(!wk){const l=L.filter(a=>a.date===date);body=l.length?l.map(card).join(''):'<p class="mu">No appointments on this day.</p>'}
+  else body='<div class="wk">'+[0,1,2,3,4,5,6].map(i=>{const d=addD(mo,i),l=L.filter(a=>a.date===d);return`<div class="${d===today?'t':''}"><h4>${new Date(d+'T00:00').toLocaleDateString('en',{weekday:'short',month:'short',day:'numeric'})}</h4>${l.map(card).join('')||'<small>—</small>'}</div>`}).join('')+'</div>';
+  return`<div class="bar"><button data-a="nav" data-v="-1">‹</button><button data-a="nav" data-v="t">Today</button><button data-a="nav" data-v="1">›</button><input type="date" value="${date}" data-a="pickdate">
+  <button data-a="view" data-v="day" class="${wk?'':'on'}">Day</button><button data-a="view" data-v="week" class="${wk?'on':''}">Week</button>
+  ${role==='dentist'?`<label style="margin:0"><input type="checkbox" data-a="mine" ${mine?'checked':''} style="width:auto;display:inline"> My patients</label>`:''}<span class="sp"></span>${role!=='dentist'?'<button class="pr" data-a="appt">+ New appointment</button>':''}</div><div class="card">${body}</div>`;
+}
+function apptForm(id){
+  const a=S.appts.find(x=>x.id===id)||{date,start:'09:00',dur:30,status:'booked',price:'',notes:'',dentistId:'',proc:''};
+  const p=S.pay.find(x=>x.id===id)||{},dents=S.staff.filter(s=>s.role==='dentist'),cp=role!=='dentist',ro=role==='dentist'&&!id;
+  openModal(`<form data-f="appt" data-id="${id||''}"><h3>${id?'Appointment':'New appointment'}</h3>
+  <label>Patient<select name="pt"><option value="">— choose —</option>${[...S.patients].sort((x,y)=>x.name.localeCompare(y.name)).map(x=>`<option value="${x.id}"${x.id===a.patientId?' selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
+  <div class="r2"><label>…or new patient<input name="newpt" placeholder="Full name"></label><label>Phone<input name="newph"></label></div>
+  <div class="r2"><label>Dentist<select name="dentist"><option value="">— choose —</option>${dents.map(d=>`<option value="${d.id}"${d.id===a.dentistId?' selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
+  <label>Procedure<input name="proc" list="pl" value="${esc(a.proc)}" required><datalist id="pl">${PROCS.map(x=>`<option>${x}</option>`).join('')}</datalist></label></div>
+  <div class="r2"><label>Date<input type="date" name="date" value="${a.date}" required></label><label>Start time<input type="time" name="start" value="${a.start}" step="900" required></label></div>
+  <div class="r2"><label>Duration (min)<input type="number" name="dur" value="${a.dur}" min="15" step="15" required></label><label>Status<select name="status">${opts(ST,a.status)}</select></label></div>
+  <label>Procedure notes<textarea name="notes" rows="3">${esc(a.notes)}</textarea></label>
+  <label>Charge (₱)<input type="number" name="price" value="${a.price}" min="0" step="0.01"${role==='dentist'?' readonly':''}></label>
+  ${cp?`<div class="r2"><label>Amount paid (₱)<input type="number" name="paid" value="${p.paid||''}" min="0" step="0.01"></label><label>Method<select name="method">${opts(METH,p.method)}</select></label></div>`:''}
+  <div id="err"></div><div class="bar"><button class="pr">Save</button><button type="button" data-a="close">Close</button><span class="sp"></span>${id&&cp?'<button type="button" class="x" data-a="delappt" data-id="'+id+'">Delete</button>':''}</div></form>`);
+}
+/* ---------- Patients ---------- */
+function vPat(){
+  if(pid){const p=S.patients.find(x=>x.id===pid);if(!p){pid=null;return vPat()}
+    const h=S.appts.filter(a=>a.patientId===pid).sort((a,b)=>(b.date+b.start).localeCompare(a.date+a.start));
+    const owe=sum(h.filter(a=>a.status!=='cancelled'),a=>a.price-payOf(a.id));
+    return`<div class="bar"><button data-a="back">‹ All patients</button><span class="sp"></span><button data-a="editpat" data-id="${p.id}">Edit profile</button></div>
+    <div class="card"><h2>${esc(p.name)}</h2><p>${esc(p.phone)} ${p.email?'· '+esc(p.email):''}<br>${p.dob?'Born '+esc(p.dob)+'<br>':''}${esc(p.address)}</p>${p.notes?`<p><b>Medical notes:</b> ${esc(p.notes)}</p>`:''}${owe>0?`<p class="bal">Outstanding balance: ${P(owe)}</p>`:''}</div>
+    <div class="card"><h2>Visit history</h2><div class="sc"><table><tr><th>Date</th><th>Procedure</th><th>Dentist</th><th>Status</th><th>Charge</th><th>Paid</th><th>Notes</th></tr>${h.map(a=>`<tr data-a="appt" data-id="${a.id}"><td>${a.date}<br><small>${a.start}</small></td><td>${esc(a.proc)}</td><td>${esc(a.dentistName)}</td><td>${a.status}</td><td>${P(a.price)}</td><td>${P(payOf(a.id))}</td><td>${esc(a.notes)}</td></tr>`).join('')||'<tr><td colspan=7 class="mu">No visits yet.</td></tr>'}</table></div></div>`}
+  return`<div class="bar"><input id="q" placeholder="Search name or phone" value="${esc(q)}" style="flex:1"><button class="pr" data-a="editpat">+ New patient</button></div><div class="card sc" id="plist">${plist()}</div>`;
+}
+function plist(){const l=S.patients.filter(p=>(p.name+' '+p.phone).toLowerCase().includes(q.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));
+  return`<table><tr><th>Name</th><th>Phone</th><th>Visits</th></tr>${l.map(p=>`<tr data-a="openpat" data-id="${p.id}"><td>${esc(p.name)}</td><td>${esc(p.phone)}</td><td>${S.appts.filter(a=>a.patientId===p.id&&a.status==='done').length}</td></tr>`).join('')||'<tr><td colspan=3 class="mu">No patients found.</td></tr>'}</table>`}
+function patForm(id){const p=S.patients.find(x=>x.id===id)||{name:'',phone:'',email:'',dob:'',address:'',notes:''};
+  openModal(`<form data-f="pat" data-id="${id||''}"><h3>${id?'Edit':'New'} patient</h3><label>Full name<input name="name" value="${esc(p.name)}" required></label>
+  <div class="r2"><label>Phone<input name="phone" value="${esc(p.phone)}"></label><label>Email<input name="email" value="${esc(p.email)}"></label></div>
+  <div class="r2"><label>Date of birth<input type="date" name="dob" value="${esc(p.dob)}"></label><label>Address<input name="address" value="${esc(p.address)}"></label></div>
+  <label>Medical notes / allergies<textarea name="notes" rows="3">${esc(p.notes)}</textarea></label><div id="err"></div><div class="bar"><button class="pr">Save</button><button type="button" data-a="close">Close</button></div></form>`)}
+/* ---------- Payments ---------- */
+function vPay(){
+  let l=S.appts.filter(a=>a.price>0&&a.status!=='cancelled'&&a.date.startsWith(rm)).sort((a,b)=>b.date.localeCompare(a.date));
+  const tot=sum(l,a=>payOf(a.id)),bill=sum(l,a=>a.price);if(pf==='bal')l=l.filter(a=>a.price-payOf(a.id)>0);
+  return`<div class="bar"><input type="month" value="${rm}" data-a="setm"><select data-a="setpf"><option value="all"${pf==='all'?' selected':''}>All visits</option><option value="bal"${pf==='bal'?' selected':''}>With balance only</option></select></div>
+  <div class="kp"><div>Billed<b>${P(bill)}</b></div><div>Collected<b class="pos">${P(tot)}</b></div><div>Outstanding<b class="bal">${P(bill-tot)}</b></div></div>
+  <div class="card sc"><p class="mu">Payments are recorded on the appointment, so tap a row to add or edit one.</p><table><tr><th>Date</th><th>Patient</th><th>Procedure</th><th>Charge</th><th>Paid</th><th>Balance</th><th>Method</th></tr>${l.map(a=>{const p=payOf(a.id),b=a.price-p;return`<tr data-a="appt" data-id="${a.id}"><td>${a.date}</td><td>${esc(pn(a))}</td><td>${esc(a.proc)}</td><td>${P(a.price)}</td><td>${P(p)}</td><td class="${b>0?'bal':''}">${b>0?P(b):'Paid'}</td><td>${esc((S.pay.find(x=>x.id===a.id)||{}).method||'')}</td></tr>`}).join('')||'<tr><td colspan=7 class="mu">Nothing for this month.</td></tr>'}</table></div>`}
+/* ---------- Expenses ---------- */
+function vExp(){const l=S.exp.filter(e=>e.date.startsWith(rm)).sort((a,b)=>b.date.localeCompare(a.date));
+  return`<div class="card"><h2>Add expense</h2><form data-f="exp"><div class="r2"><label>Date<input type="date" name="date" value="${today}" required></label><label>Category<select name="cat">${opts(CATS)}</select></label></div>
+  <div class="r2"><label>Description<input name="d"></label><label>Amount (₱)<input type="number" name="amt" min="0" step="0.01" required></label></div><button class="pr">Add</button></form></div>
+  <div class="bar"><input type="month" value="${rm}" data-a="setm"><b>Total: ${P(sum(l,e=>e.amt))}</b></div>
+  <div class="card sc"><table><tr><th>Date</th><th>Category</th><th>Description</th><th>Amount</th><th></th></tr>${l.map(e=>`<tr><td>${e.date}</td><td>${esc(e.cat)}</td><td>${esc(e.d)}</td><td>${P(e.amt)}</td><td><button class="x" data-a="delexp" data-id="${e.id}">✕</button></td></tr>`).join('')||'<tr><td colspan=5 class="mu">No expenses this month.</td></tr>'}</table></div>`}
+/* ---------- Reports ---------- */
+const mStats=m=>{const A=S.appts.filter(a=>a.date.startsWith(m)),E=S.exp.filter(e=>e.date.startsWith(m)),inc=sum(A,a=>payOf(a.id)),ex=sum(E,e=>e.amt);return{A,E,inc,ex,net:inc-ex}};
+function vRep(){
+  const m=mStats(rm),done=m.A.filter(a=>a.status==='done'),pts=new Set(done.map(a=>a.patientId)).size,pr={};
+  done.forEach(a=>{const r=pr[a.proc]=pr[a.proc]||{n:0,v:0};r.n++;r.v+=payOf(a.id)});
+  const top=Object.entries(pr).sort((a,b)=>b[1].v-a[1].v||b[1].n-a[1].n).slice(0,5),tv=Math.max(1,...top.map(t=>t[1].v));
+  const ec={};m.E.forEach(e=>ec[e.cat]=(ec[e.cat]||0)+ +e.amt);const ce=Object.entries(ec).sort((a,b)=>b[1]-a[1]);
+  const Y=[...Array(12)].map((_,i)=>mStats(ry+'-'+String(i+1).padStart(2,'0'))),yi=sum(Y,x=>x.inc),ye=sum(Y,x=>x.ex),act=Y.map((x,i)=>({i,...x})).filter(x=>x.inc||x.ex),
+  best=act.length?act.reduce((a,b)=>b.net>a.net?b:a):null,worst=act.length?act.reduce((a,b)=>b.net<a.net?b:a):null;
+  const pyi=sum([...Array(12)],(_,i)=>mStats((ry-1)+'-'+String(i+1).padStart(2,'0')).inc),pye=sum([...Array(12)],(_,i)=>mStats((ry-1)+'-'+String(i+1).padStart(2,'0')).ex);
+  const ch=(c,p)=>p?((c-p)/p*100>=0?'+':'')+((c-p)/p*100).toFixed(1)+'%':'—';
+  const mx=Math.max(1,...Y.map(x=>Math.max(x.inc,x.ex)));
+  const svg=`<svg viewBox="0 0 640 230" width="100%" role="img" aria-label="Monthly income vs expenses"><text x="2" y="12">${P(mx).slice(0,-3)}</text>${Y.map((x,i)=>{const hi=x.inc/mx*170,he=x.ex/mx*170,X=30+i*50;return`<rect class="bi" x="${X}" y="${200-hi}" width="18" height="${hi}" rx="2"/><rect class="be" x="${X+19}" y="${200-he}" width="18" height="${he}" rx="2"/><text x="${X+8}" y="217">${MN[i]}</text>`}).join('')}</svg>`;
+  return`<div class="bar"><h2 style="margin:0">Monthly</h2><input type="month" value="${rm}" data-a="setm"></div>
+  <div class="kp"><div>Income<b class="pos">${P(m.inc)}</b></div><div>Expenses<b class="neg">${P(m.ex)}</b></div><div>Net profit<b class="${m.net>=0?'pos':'neg'}">${P(m.net)}</b></div><div>Patients treated<b>${pts}</b></div></div>
+  <div class="r2"><div class="card"><h3>Top procedures</h3>${top.map(([k,v])=>`<div>${esc(k)} <small>× ${v.n} · ${P(v.v)}</small><div class="hb"><i style="width:${v.v/tv*100}%"></i></div></div>`).join('')||'<p class="mu">No completed procedures.</p>'}</div>
+  <div class="card"><h3>Expenses by category</h3>${ce.map(([k,v])=>`<div>${esc(k)} <small>${P(v)}</small><div class="hb"><i style="width:${v/ce[0][1]*100}%;background:var(--bad)"></i></div></div>`).join('')||'<p class="mu">No expenses.</p>'}</div></div>
+  <div class="bar"><h2 style="margin:0">Yearly</h2><input type="number" value="${ry}" data-a="setyr" style="width:90px"></div>
+  <div class="card">${svg}<small><span class="pos">■</span> Income &nbsp; <span class="neg">■</span> Expenses</small></div>
+  <div class="kp"><div>Year income<b class="pos">${P(yi)}</b></div><div>Year expenses<b class="neg">${P(ye)}</b></div><div>Year net<b class="${yi-ye>=0?'pos':'neg'}">${P(yi-ye)}</b></div>
+  <div>Best month<b>${best?MN[best.i]:'—'}</b><small>${best?P(best.net):''}</small></div><div>Worst month<b>${worst?MN[worst.i]:'—'}</b><small>${worst?P(worst.net):''}</small></div></div>
+  <div class="card sc"><h3>${ry} vs ${ry-1}</h3><table><tr><th></th><th>${ry}</th><th>${ry-1}</th><th>Change</th></tr><tr><td>Income</td><td>${P(yi)}</td><td>${P(pyi)}</td><td>${ch(yi,pyi)}</td></tr><tr><td>Expenses</td><td>${P(ye)}</td><td>${P(pye)}</td><td>${ch(ye,pye)}</td></tr><tr><td>Net</td><td>${P(yi-ye)}</td><td>${P(pyi-pye)}</td><td>${ch(yi-ye,pyi-pye)}</td></tr></table></div>`}
+/* ---------- Staff ---------- */
+function vStaff(){return`<div class="card"><h2>Staff and roles</h2><div class="sc"><table><tr><th>Name</th><th>Role</th><th></th></tr>${S.staff.map(s=>`<tr><td>${esc(s.name)}</td><td><select data-a="setrole" data-id="${s.id}">${['dentist','receptionist','admin'].map(r=>`<option${r===s.role?' selected':''}>${r}</option>`).join('')}</select></td><td>${s.id===me.id?'':`<button class="x" data-a="delstaff" data-id="${s.id}">Remove</button>`}</td></tr>`).join('')}</table></div></div>
+  <div class="card"><h3>Create a staff login</h3><form data-f="login"><div class="r2"><label>Full name<input name="name" required></label><label>Role<select name="role"><option>dentist</option><option>receptionist</option><option>admin</option></select></label></div><div class="r2"><label>Username<input name="username" autocapitalize="none" required></label><label>Password (min 6)<input name="password" type="password" minlength="6" required></label></div><div id="err"></div><button class="pr">Create login</button></form></div>
+  <div class="card"><h3>My password</h3><form data-f="pw" class="r2"><label>Current<input name="old" type="password" required></label><label>New (min 8)<input name="new" type="password" minlength="8" required></label><span id="pwm" class="mu"></span><button class="pr">Change password</button></form></div>
+  <div class="card"><h3>Backup</h3><p class="mu">Download a full copy of all clinic data. Do this regularly and keep it somewhere safe.</p><a href="/api/backup"><button type="button">Download backup</button></a></div>
+  <div class="card"><h3>Dentist without a login</h3><p class="mu">For a visiting dentist who only needs to appear in the booking list.</p><form data-f="staff" class="bar"><input name="n" placeholder="Name" required style="flex:1"><button>Add</button></form></div>`}
+/* ---------- Events ---------- */
+const A={
+ tab:e=>{tab=e.dataset.v;pid=null;paint()},view:e=>{view=e.dataset.v;paint()},
+ nav:e=>{date=e.dataset.v==='t'?today:addD(date,(view==='week'?7:1)*+e.dataset.v);paint()},
+ pickdate:e=>{if(e.value){date=e.value;paint()}},mine:e=>{mine=e.checked;paint()},
+ appt:e=>apptForm(e.dataset.id||null),close:closeModal,
+ delappt:async e=>{if(arm(e))return;await db.doc('pay/'+e.dataset.id).delete();await db.doc('appts/'+e.dataset.id).delete();closeModal()},
+ openpat:e=>{pid=e.dataset.id;paint()},back:()=>{pid=null;paint()},editpat:e=>patForm(e.dataset.id||null),
+ setm:e=>{if(e.value){rm=e.value;paint()}},setpf:e=>{pf=e.value;paint()},setyr:e=>{if(+e.value>1990){ry=+e.value;paint()}},
+ delexp:async e=>{if(arm(e))return;await db.doc('expenses/'+e.dataset.id).delete()},
+ setrole:e=>db.doc('staff/'+e.dataset.id).update({role:e.value}),
+ delstaff:async e=>{if(arm(e))return;await db.doc('staff/'+e.dataset.id).delete()}};
+document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t||/^(INPUT|SELECT)$/.test(t.tagName))return;A[t.dataset.a]?.(t)});
+document.addEventListener('change',e=>{const t=e.target;if(t.dataset&&t.dataset.a&&/^(INPUT|SELECT)$/.test(t.tagName))A[t.dataset.a]?.(t)});
+document.addEventListener('input',async e=>{
+  if(e.target.id==='q'){q=e.target.value;$('#plist').innerHTML=plist()}
+  if(e.target.id==='sq'){const v=e.target.value.trim();if(!v){$('#hits').innerHTML='';return}
+    try{const r=await user.search(v);$('#hits').innerHTML=r.map(p=>`<button type="button" data-a="addstaff" data-id="${esc(p.id)}" data-n="${esc(p.name)}">${esc(p.name)} +</button> `).join('')||'<small>No matches.</small>'}catch(_){$('#hits').textContent='Search unavailable.'}}});
+A.addstaff=e=>{db.doc('staff/'+e.dataset.id).set({name:e.dataset.n,role:$('#sr').value});$('#hits').innerHTML='';$('#sq').value=''};
+const F={
+ async appt(f,id){const v=Object.fromEntries(new FormData(f));let ptId=v.pt;
+  if(!ptId&&!(v.newpt||'').trim())return err('Choose a patient or enter a new patient name.');
+  if(!v.dentist)return err('Choose a dentist (add dentists under Staff first).');
+  const st=mins(v.start),en=st+ +v.dur;if(en>1440)return err('Appointment runs past midnight.');
+  if(v.status!=='cancelled'&&S.appts.some(a=>a.id!==id&&a.dentistId===v.dentist&&a.date===v.date&&a.status!=='cancelled'&&mins(a.start)<en&&st<mins(a.start)+a.dur))return err('Double booking: this dentist already has an appointment overlapping that time.');
+  let name;if(ptId)name=(S.patients.find(p=>p.id===ptId)||{}).name;else{ptId=uid();name=v.newpt.trim();await db.doc('patients/'+ptId).set({name,phone:v.newph||'',email:'',dob:'',address:'',notes:''})}
+  const aid=id||uid(),d=S.staff.find(s=>s.id===v.dentist);
+  await db.doc('appts/'+aid).set({patientId:ptId,patientName:name,dentistId:v.dentist,dentistName:d.name,proc:v.proc,date:v.date,start:v.start,dur:+v.dur,status:v.status,price:+v.price||0,notes:v.notes||''});
+  if(role!=='dentist'){if(+v.paid>0)await db.doc('pay/'+aid).set({paid:+v.paid,method:v.method,upd:today});else if(S.pay.some(p=>p.id===aid))await db.doc('pay/'+aid).delete()}
+  closeModal()},
+ async pat(f,id){const v=Object.fromEntries(new FormData(f));await db.doc('patients/'+(id||uid())).set({name:v.name.trim(),phone:v.phone,email:v.email,dob:v.dob,address:v.address,notes:v.notes});closeModal()},
+ async exp(f){const v=Object.fromEntries(new FormData(f));await db.doc('expenses/'+uid()).set({date:v.date,cat:v.cat,d:v.d,amt:+v.amt});f.reset()},
+ async login(f){const v=Object.fromEntries(new FormData(f));await api('POST','/api/users',v);f.reset();kick()},
+ async signin(f){const v=Object.fromEntries(new FormData(f));try{await api('POST','/api/login',{username:v.u,password:v.p})}catch(e){return err(e.message||'Login failed')}location.reload()},
+ async pw(f){const v=Object.fromEntries(new FormData(f));await api('POST','/api/password',v);f.reset();$('#pwm').textContent='Password changed.'},
+ async staff(f){const v=Object.fromEntries(new FormData(f));await db.doc('staff/'+uid()).set({name:v.n.trim(),role:'dentist'});f.reset()}};
+document.addEventListener('submit',async e=>{e.preventDefault();const f=e.target;try{await F[f.dataset.f]?.(f,f.dataset.id||null)}catch(x){err('Could not save: '+(x.message||x.code||'error'))}});
+/* ---------- Server connection ---------- */
+let LS=false;const pollers=new Set(),kick=()=>setTimeout(()=>pollers.forEach(f=>f()),150);
+function showLogin(){LS=true;$('#nav').innerHTML='';$('#who').textContent='';$('#lo').hidden=true;$('#main').innerHTML=`<div class="card" style="max-width:360px;margin:40px auto"><h2>Sign in</h2><form data-f="signin"><label>Username<input name="u" autocapitalize="none" required></label><label>Password<input name="p" type="password" required></label><div id="err"></div><button class="pr">Sign in</button></form></div>`}
+async function api(m,u,b){const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
+  if(r.status===401&&u!=='/api/login'){if(!LS)showLogin();throw{code:'auth',message:'Signed out'}}
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw{message:d.error||'Error '+r.status};return d}
+const wr=(m,c,i)=>d=>api(m,`/api/doc/${c}/${i}`,d).then(kick);
+db={collection:n=>({onSnapshot(cb,er){let last='';const go=async()=>{if(LS)return;try{const d=await api('GET','/api/col/'+n),s=JSON.stringify(d);if(s!==last){last=s;cb({docs:d.map(x=>({id:x.id,data:()=>x.data}))})}}catch(e){if(er&&e.code!=='auth')er(e)}};pollers.add(go);go();setInterval(go,4000);return()=>pollers.delete(go)}}),
+  doc:p=>{const[c,i]=p.split('/');return{set:wr('PUT',c,i),update:wr('PATCH',c,i),delete:()=>api('DELETE',`/api/doc/${c}/${i}`).then(kick)}}};
+$('#lo').onclick=async()=>{await api('POST','/api/logout',{}).catch(()=>{});location.reload()};
+(async()=>{try{const m=await api('GET','/api/me');me={id:m.id,name:m.name};isAdm=m.role==='admin';$('#lo').hidden=false;
+  sub('staff','staff');sub('patients','patients');sub('appts','appts');sub('pay','pay')}catch(e){if(e.code!=='auth')$('#main').innerHTML='<div class="card"><h2>Cannot reach the server</h2></div>'}})();
+</script></body></html>

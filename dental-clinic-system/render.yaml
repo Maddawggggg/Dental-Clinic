@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: dental-clinic
+    runtime: docker
+    plan: starter          # a persistent disk needs a paid plan
+    healthCheckPath: /healthz
+    envVars:
+      - {key: CLINIC_ADMIN_PW, sync: false}
+    disk: {name: clinic-data, mountPath: /data, sizeGB: 1}
