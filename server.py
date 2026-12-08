@@ -12,8 +12,8 @@ PROXY = os.environ.get('TRUST_PROXY') == '1'  # set to 1 when behind a host/prox
 FAILS = {}
 ROLES = {'admin', 'receptionist', 'dentist'}
 ALL = ROLES
-READ = {'expenses': {'admin'}}  # every other collection: any signed-in role
-WRITE = {'patients': ALL, 'appts': ALL, 'pay': {'admin', 'receptionist'}, 'staff': {'admin'}, 'expenses': {'admin'}}
+READ = {'expenses': {'admin'}, 'requests': {'admin', 'receptionist'}}  # every other collection: any signed-in role
+WRITE = {'patients': ALL, 'appts': ALL, 'pay': {'admin', 'receptionist'}, 'staff': {'admin'}, 'expenses': {'admin'}, 'requests': {'admin', 'receptionist'}}
 
 class ApiErr(Exception):
     def __init__(s, code, msg): s.code, s.msg = code, msg
@@ -37,12 +37,14 @@ def init():
     create table if not exists sessions(token text primary key, uid text, created real);
     create table if not exists settings(k text primary key, v text);
     create table if not exists docs(col text, id text, data text, primary key(col,id));''')
+    try: c.execute('alter table users add column pid text')
+    except sqlite3.OperationalError: pass
     for col in ('unlocked', 'unlocked_r'):
         try: c.execute(f'alter table sessions add column {col} real default 0')
         except sqlite3.OperationalError: pass
     if not c.execute('select 1 from users').fetchone():
         pw = os.environ.get('CLINIC_ADMIN_PW') or secrets.token_urlsafe(8)
-        c.execute('insert into users values(?,?,?,?,?)', ('admin0000001', 'admin', 'Clinic Admin', 'admin', hp(pw)))
+        c.execute('insert into users(id,username,name,role,pw) values(?,?,?,?,?)', ('admin0000001', 'admin', 'Clinic Admin', 'admin', hp(pw)))
         c.execute('insert into docs values(?,?,?)', ('staff', 'admin0000001', json.dumps({'name': 'Clinic Admin', 'role': 'admin'})))
         print(f'\n*** First run: sign in with username "admin" and password "{pw}" (change it under Staff) ***\n')
     return c
@@ -104,11 +106,80 @@ class H(BaseHTTPRequestHandler):
             if n >= 8: raise ApiErr(429, 'Too many attempts. Try again in a few minutes.')
             b = self.body(); r = c.execute('select * from users where username=?', (str(b.get('username', '')).strip().lower(),)).fetchone()
             if not r or not chk(str(b.get('password', '')), r['pw']): FAILS[k] = (n + 1, t0); time.sleep(1); raise ApiErr(403, 'Wrong username or password')
+            want = b.get('as')
+            if want == 'patient' and r['role'] != 'patient': raise ApiErr(403, 'This is a staff account. Choose "Staff" above.')
+            if want == 'staff' and r['role'] == 'patient': raise ApiErr(403, 'This is a patient account. Choose "Patient" above.')
             FAILS.pop(k, None); t = secrets.token_urlsafe(32); c.execute('insert into sessions(token,uid,created) values(?,?,?)', (t, r['id'], time.time()))
             return self.out(200, {'ok': 1}, cookie=f'sid={t}; HttpOnly; SameSite=Lax; Path=/; Max-Age=1209600')
         u = self.user(c)
         if not u: raise ApiErr(401, 'Sign in required')
         role = u['role']
+        if role == 'patient' and not (p in ('/api/me', '/api/logout', '/api/password') or p.startswith('/api/patient/')):
+            raise ApiErr(403, 'Not allowed')
+        if p.startswith('/api/patient/'):
+            if role != 'patient' or not u['pid']: raise ApiErr(403, 'Patients only')
+            pid = u['pid']
+            def own_patient():
+                r = c.execute("select data from docs where col='patients' and id=?", (pid,)).fetchone()
+                return json.loads(r[0]) if r else {}
+            if p == '/api/patient/data' and m == 'GET':
+                pr = own_patient()
+                paid = {x['id']: json.loads(x['data']).get('paid', 0) for x in c.execute("select id,data from docs where col='pay'")}
+                appts, reqs = [], []
+                for x in c.execute("select id,data from docs where col='appts'"):
+                    a = json.loads(x['data'])
+                    if a.get('patientId') == pid:
+                        appts.append({'id': x['id'], 'date': a.get('date'), 'start': a.get('start'), 'dur': a.get('dur'), 'proc': a.get('proc'), 'status': a.get('status'),
+                                      'dentist': a.get('dentistName', ''), 'price': a.get('price', 0), 'paid': paid.get(x['id'], 0)})
+                for x in c.execute("select id,data from docs where col='requests'"):
+                    a = json.loads(x['data'])
+                    if a.get('patientId') == pid:
+                        reqs.append({'id': x['id'], 'date': a.get('date'), 'start': a.get('start'), 'proc': a.get('proc'), 'note': a.get('note', ''), 'status': a.get('status'), 'created': a.get('created', '')})
+                return self.out(200, {'profile': {k: pr.get(k, '') for k in ('name', 'phone', 'email', 'address')}, 'appts': appts, 'requests': reqs})
+            if p == '/api/patient/profile' and m == 'POST':
+                b = self.body(); pr = own_patient()
+                if not pr: raise ApiErr(404, 'Record not found')
+                for k in ('phone', 'email', 'address'):
+                    pr[k] = str(b.get(k, ''))[:120].strip()
+                c.execute("insert or replace into docs values('patients',?,?)", (pid, json.dumps(pr))); return self.out(200, {'ok': 1})
+            if p == '/api/patient/request' and m == 'POST':
+                b = self.body(); pr = own_patient()
+                d, st = str(b.get('date', '')), str(b.get('start', ''))
+                if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', d) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', st): raise ApiErr(400, 'Choose a valid date and time')
+                if d < time.strftime('%Y-%m-%d', time.gmtime(time.time() - 86400)): raise ApiErr(400, 'Choose a future date')
+                proc = str(b.get('proc', '')).strip()[:60]
+                if not proc: raise ApiErr(400, 'Choose a procedure')
+                pend = sum(1 for x in c.execute("select data from docs where col='requests'") if json.loads(x[0]).get('patientId') == pid and json.loads(x[0]).get('status') == 'pending')
+                if pend >= 5: raise ApiErr(400, 'You already have 5 pending requests. Please wait for the clinic to respond.')
+                rid = uuid.uuid4().hex[:12]
+                c.execute("insert into docs values('requests',?,?)", (rid, json.dumps({'patientId': pid, 'patientName': pr.get('name', u['name']), 'date': d, 'start': st, 'proc': proc,
+                          'note': str(b.get('note', ''))[:300].strip(), 'status': 'pending', 'created': time.strftime('%Y-%m-%d %H:%M', time.gmtime())})))
+                return self.out(200, {'ok': 1})
+            raise ApiErr(404, 'Not found')
+        if p.startswith('/api/patientlogin') or p == '/api/patientlogins':
+            if role not in ('admin', 'receptionist'): raise ApiErr(403, 'Not allowed')
+            if p == '/api/patientlogins' and m == 'GET':
+                return self.out(200, {r['pid']: r['username'] for r in c.execute("select pid,username from users where role='patient'")})
+            if m != 'POST': raise ApiErr(404, 'Not found')
+            b = self.body(); ptid = str(b.get('patientId', ''))
+            if not c.execute("select 1 from docs where col='patients' and id=?", (ptid,)).fetchone(): raise ApiErr(404, 'Patient not found')
+            ex = c.execute("select id from users where role='patient' and pid=?", (ptid,)).fetchone()
+            if p == '/api/patientlogin':
+                un, pw = str(b.get('username', '')).strip().lower(), str(b.get('password', ''))
+                if ex: raise ApiErr(400, 'This patient already has a login')
+                if not re.fullmatch(r'[a-z0-9._-]{3,30}', un) or len(pw) < 8: raise ApiErr(400, 'Username needs 3+ letters or digits, and the password at least 8 characters')
+                nm = json.loads(c.execute("select data from docs where col='patients' and id=?", (ptid,)).fetchone()[0]).get('name', '')
+                try: c.execute('insert into users(id,username,name,role,pw,pid) values(?,?,?,?,?,?)', (uuid.uuid4().hex[:12], un, nm, 'patient', hp(pw), ptid))
+                except sqlite3.IntegrityError: raise ApiErr(400, 'Username already taken')
+                return self.out(200, {'ok': 1})
+            if not ex: raise ApiErr(404, 'This patient has no login')
+            if p == '/api/patientlogin/reset':
+                pw = str(b.get('password', ''))
+                if len(pw) < 8: raise ApiErr(400, 'The password must be at least 8 characters')
+                c.execute('update users set pw=? where id=?', (hp(pw), ex['id'])); c.execute('delete from sessions where uid=?', (ex['id'],)); return self.out(200, {'ok': 1})
+            if p == '/api/patientlogin/remove':
+                c.execute('delete from users where id=?', (ex['id'],)); c.execute('delete from sessions where uid=?', (ex['id'],)); return self.out(200, {'ok': 1})
+            raise ApiErr(404, 'Not found')
         if p == '/api/logout' and m == 'POST':
             c.execute('delete from sessions where uid=?', (u['id'],)); return self.out(200, {'ok': 1}, cookie='sid=; Max-Age=0; Path=/')
         if p == '/api/password' and m == 'POST':
@@ -157,7 +228,7 @@ class H(BaseHTTPRequestHandler):
             if not re.fullmatch(r'[a-z0-9._-]{3,30}', un) or len(str(b['password'])) < 6 or b['role'] not in ROLES or not nm:
                 raise ApiErr(400, 'Check name, username (3+ letters/digits), password (6+) and role')
             uid = uuid.uuid4().hex[:12]
-            try: c.execute('insert into users values(?,?,?,?,?)', (uid, un, nm, b['role'], hp(str(b['password']))))
+            try: c.execute('insert into users(id,username,name,role,pw) values(?,?,?,?,?)', (uid, un, nm, b['role'], hp(str(b['password']))))
             except sqlite3.IntegrityError: raise ApiErr(400, 'Username already taken')
             c.execute('insert into docs values(?,?,?)', ('staff', uid, json.dumps({'name': nm, 'role': b['role']})))
             return self.out(200, {'id': uid})
