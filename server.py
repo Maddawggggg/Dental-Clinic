@@ -37,8 +37,9 @@ def init():
     create table if not exists sessions(token text primary key, uid text, created real);
     create table if not exists settings(k text primary key, v text);
     create table if not exists docs(col text, id text, data text, primary key(col,id));''')
-    try: c.execute('alter table sessions add column unlocked real default 0')
-    except sqlite3.OperationalError: pass
+    for col in ('unlocked', 'unlocked_r'):
+        try: c.execute(f'alter table sessions add column {col} real default 0')
+        except sqlite3.OperationalError: pass
     if not c.execute('select 1 from users').fetchone():
         pw = os.environ.get('CLINIC_ADMIN_PW') or secrets.token_urlsafe(8)
         c.execute('insert into users values(?,?,?,?,?)', ('admin0000001', 'admin', 'Clinic Admin', 'admin', hp(pw)))
@@ -81,7 +82,7 @@ class H(BaseHTTPRequestHandler):
     def user(self, c):
         m = SimpleCookie(self.headers.get('Cookie', '')).get('sid')
         if not m: return None
-        return c.execute('select u.*, s.token as tok, s.unlocked as unl from sessions s join users u on u.id=s.uid where s.token=? and s.created>?', (m.value, time.time() - 14 * 86400)).fetchone()
+        return c.execute('select u.*, s.token as tok, s.unlocked as unl, s.unlocked_r as unlr from sessions s join users u on u.id=s.uid where s.token=? and s.created>?', (m.value, time.time() - 14 * 86400)).fetchone()
     def go(self, m):
         try: self.route(m)
         except ApiErr as e: self.out(e.code, {'error': e.msg})
@@ -127,14 +128,17 @@ class H(BaseHTTPRequestHandler):
             c.execute('update sessions set unlocked=? where token=?', (time.time() + 1800, u['tok']))
         if p == '/api/me':
             return self.out(200, {'id': u['id'], 'name': u['name'], 'role': role, 'unlocked': role == 'admin' and unlocked(),
-                                  'codeSet': bool(c.execute("select 1 from settings where k='admincode'").fetchone())})
-        mt = re.fullmatch(r'/api/admincode/(lock|unlock|set)', p)
+                                  'codeSet': bool(c.execute("select 1 from settings where k='admincode'").fetchone()),
+                                  'repUnlocked': role == 'admin' and (u['unlr'] or 0) > time.time(),
+                                  'repCodeSet': bool(c.execute("select 1 from settings where k='reportscode'").fetchone())})
+        mt = re.fullmatch(r'/api/(admin|reports)code/(lock|unlock|set)', p)
         if mt and m == 'POST':
             if role != 'admin': raise ApiErr(403, 'Admins only')
-            act = mt.group(1); row = c.execute("select v from settings where k='admincode'").fetchone()
+            scope = mt.group(1); act = mt.group(2); sk = scope + 'code'; scol = 'unlocked' if scope == 'admin' else 'unlocked_r'
+            row = c.execute('select v from settings where k=?', (sk,)).fetchone()
             if act == 'lock':
-                c.execute('update sessions set unlocked=0 where token=?', (u['tok'],)); return self.out(200, {'ok': 1})
-            b = self.body(); k = 'ac' + u['id']; n, t0 = FAILS.get(k, (0, time.time()))
+                c.execute(f'update sessions set {scol}=0 where token=?', (u['tok'],)); return self.out(200, {'ok': 1})
+            b = self.body(); k = 'ac' + scope + u['id']; n, t0 = FAILS.get(k, (0, time.time()))
             if time.time() - t0 > 600: n, t0 = 0, time.time()
             if n >= 8: raise ApiErr(429, 'Too many attempts. Try again in a few minutes.')
             if act == 'unlock':
@@ -143,8 +147,8 @@ class H(BaseHTTPRequestHandler):
             else:
                 if len(str(b.get('code', ''))) < 6: raise ApiErr(400, 'The access code must be at least 6 characters')
                 if row and not chk(str(b.get('current', '')), row[0]): FAILS[k] = (n + 1, t0); time.sleep(1); raise ApiErr(403, 'Current access code is wrong')
-                c.execute("insert or replace into settings values('admincode', ?)", (hp(str(b['code'])),))
-            FAILS.pop(k, None); c.execute('update sessions set unlocked=? where token=?', (time.time() + 1800, u['tok']))
+                c.execute('insert or replace into settings values(?, ?)', (sk, hp(str(b['code']))))
+            FAILS.pop(k, None); c.execute(f'update sessions set {scol}=? where token=?', (time.time() + 1800, u['tok']))
             return self.out(200, {'ok': 1})
         if p == '/api/users' and m == 'POST':
             if role != 'admin': raise ApiErr(403, 'Admins only')
