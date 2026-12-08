@@ -6,7 +6,7 @@
 html{scroll-padding-top:env(safe-area-inset-top,0px)}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{background:var(--card);border-bottom:1px solid var(--bd);padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;top:env(safe-area-inset-top,0px);z-index:5}
-.lg{height:46px;background:#fff;border-radius:8px;padding:2px 8px;margin-right:8px}[hidden]{display:none!important}.mg{display:grid;grid-template-columns:repeat(7,minmax(92px,1fr));gap:4px;overflow-x:auto}.mh{font-size:12px;color:var(--mu);text-align:center}.mc{border:1px solid var(--bd);border-radius:8px;min-height:86px;padding:4px;cursor:pointer;font-size:12px}.mc.t{border-color:var(--ac);background:var(--ac2)}.mc.o{opacity:.45}.mi{font-size:11px;border-left:3px solid var(--mu);padding-left:4px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pwwrap{position:relative;display:block;margin-top:3px}.pwwrap input{width:100%;margin:0;padding-right:66px}.pwwrap .eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);padding:3px 10px;font-size:12px;border-radius:6px;width:auto;margin:0;color:var(--ac)}.dh{margin:14px 0 6px;color:var(--mu);font-size:13px}.ok{background:var(--ok)!important;border-color:var(--ok)!important}nav{display:flex;gap:4px;flex-wrap:wrap}
+.lg{height:46px;background:#fff;border-radius:8px;padding:2px 8px;margin-right:8px}[hidden]{display:none!important}.mg{display:grid;grid-template-columns:repeat(7,minmax(92px,1fr));gap:4px;overflow-x:auto}.mh{font-size:12px;color:var(--mu);text-align:center}.mc{border:1px solid var(--bd);border-radius:8px;min-height:86px;padding:4px;cursor:pointer;font-size:12px}.mc.t{border-color:var(--ac);background:var(--ac2)}.mc.o{opacity:.45}.mi{font-size:11px;border-left:3px solid var(--mu);padding-left:4px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pwwrap{position:relative;display:block;margin-top:3px}.pwwrap input{width:100%;margin:0;padding-right:66px}.pwwrap .eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);padding:3px 10px;font-size:12px;border-radius:6px;width:auto;margin:0;color:var(--ac)}.mt{max-height:52vh;min-height:120px;overflow:auto;padding:4px 2px}.mb{max-width:82%;padding:8px 11px;border-radius:12px;margin:6px 0;white-space:pre-wrap;word-break:break-word;background:var(--ac2)}.mb.me{background:var(--ac);color:#fff;margin-left:auto}.mb small{display:block;opacity:.75;font-size:11px;margin-top:3px}.ub{display:inline-block;min-width:20px;text-align:center;background:var(--ac);color:#fff;border-radius:10px;font-size:12px;padding:0 6px;margin-left:6px}.tr{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 6px;border-bottom:1px solid var(--bd);cursor:pointer}.dh{margin:14px 0 6px;color:var(--mu);font-size:13px}.ok{background:var(--ok)!important;border-color:var(--ok)!important}nav{display:flex;gap:4px;flex-wrap:wrap}
 .who{margin-left:auto;color:var(--mu);font-size:13px}
 button,input,select,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:7px 10px}
 button{cursor:pointer}button.on,button.pr{background:var(--ac);color:#fff;border-color:var(--ac)}button.x{color:var(--bad)}
@@ -38,14 +38,14 @@ const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36);
 const ST=['booked','confirmed','done','cancelled','no-show'],PROCS=['Check-up','Cleaning','Filling','Extraction','Root canal','Crown','Braces adjustment','Whitening','X-ray','Denture'];
 const CATS=['Supplies','Rent','Utilities','Salaries','Equipment','Lab fees','Other'],METH=['Cash','Card','GCash','Bank transfer'];
 const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-let S={staff:[],patients:[],appts:[],pay:[],exp:[],reqs:[]},reqSub=false,PL={},plMsg='',tmpPw='',tmpUn='',db,me,isAdm=false,role=null,ready=false,expSub=false;
+let S={staff:[],patients:[],appts:[],pay:[],exp:[],reqs:[]},reqSub=false,MS={threads:[],unread:0},mpid=null,MT=[],mdraft='',mkey='',PL={},plMsg='',tmpPw='',tmpUn='',db,me,isAdm=false,role=null,ready=false,expSub=false;
 let tab='',at='staff',view='all',af='all',aq='',date=today,q='',pid=null,rm=today.slice(0,7),ry=+today.slice(0,4),mine=null,pf='all';
 const pn=a=>(S.patients.find(p=>p.id===a.patientId)||{}).name||a.patientName||'?';
 const payOf=id=>(S.pay.find(p=>p.id===id)||{}).paid||0;
 const opts=(arr,sel)=>arr.map(x=>`<option${x===sel?' selected':''}>${esc(x)}</option>`).join('');
 const sum=(arr,f)=>arr.reduce((t,x,i)=>t+(+f(x,i)||0),0);
-const TABS={cal:'Appointments',pat:'Patients',pay:'Payments',exp:'Expenses',rep:'Reports',staff:'Admin'};
-const ALLOW={admin:['cal','pat','pay','exp','rep','staff'],receptionist:['cal','pat','pay'],dentist:['cal','pat']};
+const TABS={cal:'Appointments',pat:'Patients',msg:'Messages',pay:'Payments',exp:'Expenses',rep:'Reports',staff:'Admin'};
+const ALLOW={admin:['cal','pat','msg','pay','exp','rep','staff'],receptionist:['cal','pat','msg','pay'],dentist:['cal','pat']};
 function openModal(h){const m=$('#modal');m.innerHTML='<div>'+h+'</div>';m.hidden=false}
 function closeModal(){$('#modal').hidden=true;$('#modal').innerHTML=''}
 function err(t){const e=document.querySelector('form:focus-within #err')||$('#err');if(e)e.textContent=t}
@@ -62,9 +62,11 @@ function paint(){
   const t=ALLOW[role];if(!t.includes(tab))tab=t[0];
   if(mine===null)mine=false;
   const npr=role==='dentist'?0:S.reqs.filter(r=>r.status==='pending').length;
-  $('#nav').innerHTML=t.map(k=>`<button data-a="tab" data-v="${k}" class="${k===tab?'on':''}">${TABS[k]}${k==='cal'&&npr?' ('+npr+')':''}</button>`).join('');
+  $('#nav').innerHTML=t.map(k=>`<button data-a="tab" data-v="${k}" class="${k===tab?'on':''}">${TABS[k]}${k==='cal'&&npr?' ('+npr+')':''}${k==='msg'&&MS.unread?' ('+MS.unread+')':''}</button>`).join('');
   if(tab==='pat'&&document.activeElement&&/^a?q$/.test(document.activeElement.id))return;
-  $('#main').innerHTML=({cal:vCal,pat:vPat,pay:vPay,exp:vExp,rep:vRepTab,staff:vStaff})[tab]();
+  const dr=$('#mtext');if(dr)mdraft=dr.value;
+  $('#main').innerHTML=({cal:vCal,pat:vPat,msg:vMsg,pay:vPay,exp:vExp,rep:vRepTab,staff:vStaff})[tab]();
+  const th=$('#mthread');if(th)th.scrollTop=th.scrollHeight;
 }
 /* ---------- Appointments ---------- */
 const card=a=>{const pd=payOf(a.id),bal=a.price-pd,pt=role==='dentist'||!(a.price>0)?'':' · '+(bal>0?(pd>0?'Balance '+P(bal):'Unpaid '+P(bal)):'Paid');
@@ -113,7 +115,7 @@ function payForm(aid,price){const paid=payOf(aid),bal=Math.max(0,price-paid);
 const rndPw=()=>{const al='abcdefghjkmnpqrstuvwxyz23456789',r=crypto.getRandomValues(new Uint8Array(10));return[...r].map(x=>al[x%al.length]).join('')};
 async function loadPL(){if(role==='dentist')return;try{PL=await api('GET','/api/patientlogins');paint()}catch(_){}}
 function portalCard(p){if(role==='dentist')return'';const un=PL[p.id],m=plMsg?`<p class="pos" style="font-weight:600;background:var(--ac2);border:1px solid var(--ac);border-radius:8px;padding:8px 10px">${esc(plMsg)}</p>`:'';
-  if(un)return`<div class="card"><h3>Patient portal login</h3><p>Username: <b>${esc(un)}</b></p>${m}<form data-f="plreset" data-id="${p.id}" class="bar"><input name="password" value="${esc(tmpPw)}" minlength="8" required style="flex:1" autocomplete="off"><button class="pr">Reset password</button></form><div id="err"></div><button class="x" data-a="plremove" data-id="${p.id}">Remove login</button></div>`;
+  if(un)return`<div class="card"><h3>Patient portal login</h3><p>Username: <b>${esc(un)}</b> <button type="button" data-a="msgopen" data-id="${p.id}">Message patient</button></p>${m}<form data-f="plreset" data-id="${p.id}" class="bar"><input name="password" value="${esc(tmpPw)}" minlength="8" required style="flex:1" autocomplete="off"><button class="pr">Reset password</button></form><div id="err"></div><button class="x" data-a="plremove" data-id="${p.id}">Remove login</button></div>`;
   return`<div class="card"><h3>Patient portal login</h3><p class="mu">Give this patient a username and a temporary password. They sign in from the front page with "Patient".</p>${m}<form data-f="plogin" data-id="${p.id}"><div class="r2"><label>Username<input name="username" value="${esc(tmpUn)}" autocapitalize="none" required></label><label>Temporary password<input name="password" value="${esc(tmpPw)}" minlength="8" required autocomplete="off"></label></div><div id="err"></div><button class="pr">Create login</button></form></div>`}
 function vPat(){
   if(pid){const p=S.patients.find(x=>x.id===pid);if(!p){pid=null;return vPat()}
@@ -171,6 +173,7 @@ function staffBody(){return`<div class="card"><h2>Staff and roles</h2><div class
   <div class="card"><h3>Create a login</h3><form data-f="login"><div class="r2"><label id="nmw">Full name<input name="name" required></label><label>Role<select name="role" data-a="rolesel"><option>dentist</option><option>receptionist</option><option>admin</option><option>patient</option></select></label></div><label id="ptw" hidden>Patient record<select name="ptid"><option value="">— choose patient —</option>${[...S.patients].sort((a,b)=>a.name.localeCompare(b.name)).map(x=>`<option value="${x.id}">${esc(x.name)}${x.phone?' · '+esc(x.phone):''}</option>`).join('')}</select></label><div class="r2"><label>Username<input name="username" autocapitalize="none" required></label><label id="pww">Password (min 6; patients min 8)<input name="password" type="text" minlength="6" required autocomplete="off"></label></div><div id="err"></div><p id="lmsg" class="pos"></p><button class="pr">Create login</button></form></div>
   <div class="card"><h3>Dentist without a login</h3><p class="mu">For a visiting dentist who only needs to appear in the booking list.</p><form data-f="staff" class="bar"><input name="n" placeholder="Name" required style="flex:1"><button>Add</button></form></div>`}
 function vSet(){return`<div class="card"><h2>Settings</h2><h3>Change my password</h3><p class="mu">Signed in as ${esc(me.name)} (${role}).</p><form data-f="pw"><div class="r2"><label>Current password<input name="old" type="password" required></label><label>New password (min 8 characters)<input name="new" type="password" minlength="8" required></label></div><div id="err"></div><p id="pwm" class="pos"></p><button class="pr">Change password</button></form></div>
+  ${role==='admin'?`<div class="card"><h3>Email notifications</h3><p>${gate.mailOn?'✓ Email alerts are <b>on</b>. You get an email for new appointment requests and new patient messages.':'Email alerts are <b>off</b>. To turn them on, add the email settings in your hosting dashboard (SMTP_HOST, SMTP_USER, SMTP_PASS, NOTIFY_EMAIL).'}</p><div id="err"></div><p id="mailmsg" class="pos"></p>${gate.mailOn?'<button type="button" data-a="mailtest">Send test email</button>':''}</div>`:''}
   ${role==='admin'?'<div class="card"><h3>Backup</h3><p class="mu">Download a full copy of all clinic data. Do this regularly and keep it somewhere safe.</p><a href="/api/backup"><button type="button">Download backup</button></a></div>':''}`}
 function flash(sel,t){const e=$(sel);if(!e)return;e.textContent=t;e.style.cssText='font-weight:600;background:var(--ac2);border:1px solid var(--ac);border-radius:8px;padding:8px 10px';setTimeout(()=>{if(e.isConnected){e.textContent='';e.style.cssText=''}},6000)}
 const SC={admin:{t:'Admin',d:'manage staff and settings'},reports:{t:'Reports',d:'view the income and profit reports'}};
@@ -197,7 +200,10 @@ const A={
  reqbook:e=>{const r=S.reqs.find(x=>x.id===e.dataset.id);if(r)apptForm(null,{reqId:r.id,patientId:r.patientId,date:r.date,start:r.start,proc:r.proc,notes:r.note?'Patient note: '+r.note:''})},
  reqdecline:async e=>{if(arm(e))return;await db.doc('requests/'+e.dataset.id).update({status:'declined'})},
  plremove:async e=>{if(arm(e))return;await api('POST','/api/patientlogin/remove',{patientId:e.dataset.id});plMsg='Login removed.';await loadPL()},
- ptab:e=>{ptab=e.dataset.v;pMsg='';pLoad()},lmode:e=>{lm=e.dataset.v;showLogin()},editpat:e=>patForm(e.dataset.id||null),
+ ptab:async e=>{ptab=e.dataset.v;pMsg='';if(ptab==='msg'){await pMsgLoad();if(PD)PD.unread=0;ppaint()}else pLoad()},
+ mailtest:async e=>{e.disabled=true;try{await api('POST','/api/email/test',{});flash('#mailmsg','✓ Test email sent. Check your inbox (and spam folder).')}catch(x){err(x.message||'Could not send')}e.disabled=false},
+ mopen:async e=>{mpid=e.dataset.id;mdraft='';await mThread();paint()},mback:()=>{mpid=null;mdraft='';mkey='';mSum();paint()},
+ msgopen:async e=>{tab='msg';mpid=e.dataset.id;mdraft='';await mThread();paint()},lmode:e=>{lm=e.dataset.v;showLogin()},editpat:e=>patForm(e.dataset.id||null),
  setm:e=>{if(e.value){rm=e.value;paint()}},setpf:e=>{pf=e.value;paint()},setyr:e=>{if(+e.value>1990){ry=+e.value;paint()}},
  delexp:async e=>{if(arm(e))return;await db.doc('expenses/'+e.dataset.id).delete()},
  setrole:e=>db.doc('staff/'+e.dataset.id).update({role:e.value}),
@@ -223,6 +229,8 @@ async function saveAppt(f,id,done){const v=Object.fromEntries(new FormData(f));l
   if(v.reqId)await db.doc('requests/'+v.reqId).update({status:'booked'});
   return aid}
 const F={
+ async msend(f){const t=f.elements.text.value.trim();if(!t)return;await api('POST','/api/messages/send',{patientId:mpid,text:t});mdraft='';f.elements.text.value='';await mThread();mkey='';mSum()},
+ async pmsg(f){const t=f.elements.text.value.trim();if(!t)return;await api('POST','/api/patient/message',{text:t});mdraft='';f.elements.text.value='';await pMsgLoad()},
  async plogin(f,id){const v=Object.fromEntries(new FormData(f));await api('POST','/api/patientlogin',{patientId:id,username:v.username,password:v.password});plMsg='Login created. Username: '+v.username.trim().toLowerCase()+' · Password: '+v.password+'. Give these to the patient. They can change the password after signing in.';await loadPL()},
  async plreset(f,id){const v=Object.fromEntries(new FormData(f));await api('POST','/api/patientlogin/reset',{patientId:id,password:v.password});plMsg='Password reset. New password: '+v.password;tmpPw=rndPw();await loadPL()},
  async preq(f){const v=Object.fromEntries(new FormData(f)),proc=(v.procsel==='Others'?(v.procother||''):v.procsel).trim();if(!proc)return err('Type the name of the procedure.');await api('POST','/api/patient/request',{date:v.date,start:v.start,proc,note:v.note||''});pMsg='✓ Request sent. The clinic will confirm your appointment.';await pLoad()},
@@ -242,12 +250,31 @@ const F={
  async pw(f){const v=Object.fromEntries(new FormData(f));await api('POST','/api/password',v);f.reset();flash('#pwm','✓ Password has been updated')},
  async staff(f){const v=Object.fromEntries(new FormData(f));await db.doc('staff/'+uid()).set({name:v.n.trim(),role:'dentist'});f.reset()}};
 document.addEventListener('submit',async e=>{e.preventDefault();const f=e.target;f.querySelectorAll('.pos').forEach(x=>{x.textContent='';x.style.cssText=''});try{await F[f.dataset.f]?.(f,f.dataset.id||null)}catch(x){err(x.message||'Something went wrong')}});
+/* ---------- Messages ---------- */
+const mt=ts=>new Date(ts*1000).toLocaleString('en',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const bub=(l,mine)=>l.map(d=>`<div class="mb${d.from===mine?' me':''}">${esc(d.text)}<small>${d.from==='staff'&&d.staff?esc(d.staff)+' · ':''}${mt(d.ts)}</small></div>`).join('')||'<p class="mu">No messages yet. Write the first one below.</p>';
+function mThreads(){return MS.threads.map(t=>`<div class="tr" data-a="mopen" data-id="${t.patientId}"><div><b>${esc(t.name)}</b>${t.unread?`<span class="ub">${t.unread}</span>`:''}<br><small class="mu">${t.lastFrom==='staff'?'You: ':''}${esc(t.last)}</small></div><small class="mu">${mt(t.ts)}</small></div>`).join('')||'<p class="mu">No messages from patients yet.</p>'}
+function vMsg(){if(!mpid)return`<div class="card"><h2>Messages</h2><div id="mthreads">${mThreads()}</div></div>`;
+  const p=S.patients.find(x=>x.id===mpid)||{name:'Patient'};
+  return`<div class="bar"><button data-a="mback">‹ All messages</button><span class="sp"></span></div><div class="card"><h2>${esc(p.name)}</h2><div id="mthread" class="mt">${bub(MT,'staff')}</div>
+  <form data-f="msend" style="margin-top:10px"><textarea id="mtext" name="text" rows="3" maxlength="1000" placeholder="Write a reply…" style="width:100%" required>${esc(mdraft)}</textarea><div id="err"></div><button class="pr">Send</button></form></div>`}
+async function mSum(){if(role!=='admin'&&role!=='receptionist')return;try{const d=await api('GET','/api/messages/summary'),k=JSON.stringify(d);if(k===mkey)return;mkey=k;MS=d;const b=document.querySelector('#nav [data-v=msg]');if(b)b.textContent=TABS.msg+(MS.unread?' ('+MS.unread+')':'');if(tab==='msg'&&!mpid){const e=$('#mthreads');if(e)e.innerHTML=mThreads()}}catch(_){}}
+async function mThread(){if(!mpid)return;try{const d=await api('POST','/api/messages/thread',{patientId:mpid}),fresh=JSON.stringify(d)!==JSON.stringify(MT);MT=d;const e=$('#mthread');if(tab==='msg'&&e&&fresh){e.innerHTML=bub(MT,'staff');e.scrollTop=e.scrollHeight}
+  if(tab==='msg'&&MT.some(x=>x.from==='patient'&&!x.read)){await api('POST','/api/messages/read',{patientId:mpid});mkey='';mSum()}}catch(_){}}
+setInterval(()=>{if(role==='admin'||role==='receptionist'){mSum();if(tab==='msg'&&mpid)mThread()}},5000);
 /* ---------- Patient portal ---------- */
-const PT={appts:'Appointments',pay:'Payments',req:'Request',acct:'My account'};
+const PT={appts:'Appointments',pay:'Payments',msg:'Messages',req:'Request',acct:'My account'};
+let PM=[];
 async function pLoad(){try{PD=await api('GET','/api/patient/data');ppaint()}catch(e){if(e.code!=='auth')$('#main').innerHTML='<div class="card"><h2>Could not load your records</h2><p>'+esc(e.message||'')+'</p></div>'}}
 function ppaint(){if(!PD)return;$('#who').textContent=(PD.profile.name||me.name)+' · patient';
-  $('#nav').innerHTML=Object.entries(PT).map(([k,n])=>`<button data-a="ptab" data-v="${k}" class="${k===ptab?'on':''}">${n}</button>`).join('');
-  $('#main').innerHTML=({appts:pAppts,pay:pPay,req:pReq,acct:pAcct})[ptab]()}
+  $('#nav').innerHTML=Object.entries(PT).map(([k,n])=>`<button data-a="ptab" data-v="${k}" class="${k===ptab?'on':''}">${n}${k==='msg'&&PD.unread&&ptab!=='msg'?' ('+PD.unread+')':''}</button>`).join('');
+  const dr=$('#mtext');if(dr)mdraft=dr.value;
+  $('#main').innerHTML=({appts:pAppts,pay:pPay,msg:pMsgs,req:pReq,acct:pAcct})[ptab]();const th=$('#mthread');if(th)th.scrollTop=th.scrollHeight}
+function pMsgs(){return`<div class="card"><h2>Messages</h2><p class="mu">Write to the clinic staff. For emergencies, please call the clinic.</p><div id="mthread" class="mt">${bub(PM,'patient')}</div>
+  <form data-f="pmsg" style="margin-top:10px"><textarea id="mtext" name="text" rows="3" maxlength="1000" placeholder="Write your message…" style="width:100%" required>${esc(mdraft)}</textarea><div id="err"></div><button class="pr">Send</button></form></div>`}
+async function pMsgLoad(){try{const d=await api('GET','/api/patient/messages'),fresh=JSON.stringify(d)!==JSON.stringify(PM);PM=d;const e=$('#mthread');if(ptab==='msg'&&e&&fresh){e.innerHTML=bub(PM,'patient');e.scrollTop=e.scrollHeight}
+  if(ptab==='msg'&&PM.some(x=>x.from==='staff'&&!x.read)){await api('POST','/api/patient/messages/read',{});if(PD)PD.unread=0}}catch(_){}}
+setInterval(()=>{if(role==='patient'&&ptab==='msg')pMsgLoad()},5000);
 const pcard=a=>`<div class="ap s-${a.status.replace('-','')}"><b>${a.start}–${hm(mins(a.start)+a.dur)}</b> ${esc(a.proc)}<small>${esc(a.dentist)}</small><span class="b">${a.status}</span></div>`;
 const pgrp=l=>{let d='',h='';l.forEach(a=>{if(a.date!==d){d=a.date;h+=`<h4 class="dh">${fd(d)}</h4>`}h+=pcard(a)});return h||'<p class="mu">None.</p>'};
 function pAppts(){const k=a=>a.date+a.start,up=PD.appts.filter(a=>a.date>=today&&(a.status==='booked'||a.status==='confirmed')).sort((x,y)=>k(x).localeCompare(k(y))),past=PD.appts.filter(a=>!up.includes(a)).sort((x,y)=>k(y).localeCompare(k(x)));
@@ -274,8 +301,8 @@ const wr=(m,c,i)=>d=>api(m,`/api/doc/${c}/${i}`,d).then(kick);
 db={collection:n=>({onSnapshot(cb,er){let last='';const go=async()=>{if(LS)return;try{const d=await api('GET','/api/col/'+n),s=JSON.stringify(d);if(s!==last){last=s;cb({docs:d.map(x=>({id:x.id,data:()=>x.data}))})}}catch(e){if(er&&e.code!=='auth')er(e)}};pollers.add(go);go();setInterval(go,4000);return()=>pollers.delete(go)}}),
   doc:p=>{const[c,i]=p.split('/');return{set:wr('PUT',c,i),update:wr('PATCH',c,i),delete:()=>api('DELETE',`/api/doc/${c}/${i}`).then(kick)}}};
 $('#lo').onclick=async()=>{await api('POST','/api/logout',{}).catch(()=>{});location.reload()};
-(async()=>{try{const m=await api('GET','/api/me');me={id:m.id,name:m.name};isAdm=m.role==='admin';gate={set:m.codeSet,unlocked:m.unlocked,repSet:m.repCodeSet,repUnlocked:m.repUnlocked};$('#lo').hidden=false;
-  if(m.role==='patient'){role='patient';pLoad();setInterval(()=>{if(!document.activeElement.matches('input,textarea,select'))pLoad()},30000);return}
+(async()=>{try{const m=await api('GET','/api/me');me={id:m.id,name:m.name};isAdm=m.role==='admin';gate={mailOn:m.mailOn,set:m.codeSet,unlocked:m.unlocked,repSet:m.repCodeSet,repUnlocked:m.repUnlocked};$('#lo').hidden=false;
+  if(m.role==='patient'){role='patient';pLoad();setInterval(()=>{if(ptab!=='msg'&&!document.activeElement.matches('input,textarea,select'))pLoad()},30000);return}
   sub('staff','staff');sub('patients','patients');sub('appts','appts');sub('pay','pay')}catch(e){if(e.code!=='auth')$('#main').innerHTML='<div class="card"><h2>Cannot reach the server</h2></div>'}})();
 function eyes(){document.querySelectorAll('input[type=password]:not([data-eye])').forEach(i=>{i.dataset.eye=1;const w=document.createElement('span');w.className='pwwrap';i.parentNode.insertBefore(w,i);w.appendChild(i);const b=document.createElement('button');b.type='button';b.className='eye';b.textContent='Show';b.setAttribute('aria-label','Show password');b.onclick=()=>{const h=i.type==='password';i.type=h?'text':'password';b.textContent=h?'Hide':'Show';i.focus()};w.appendChild(b)})}
 new MutationObserver(eyes).observe(document.body,{childList:true,subtree:true});eyes();
