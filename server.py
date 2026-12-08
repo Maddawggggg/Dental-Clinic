@@ -47,6 +47,9 @@ def init():
         c.execute('insert into users(id,username,name,role,pw) values(?,?,?,?,?)', ('admin0000001', 'admin', 'Clinic Admin', 'admin', hp(pw)))
         c.execute('insert into docs values(?,?,?)', ('staff', 'admin0000001', json.dumps({'name': 'Clinic Admin', 'role': 'admin'})))
         print(f'\n*** First run: sign in with username "admin" and password "{pw}" (change it under Staff) ***\n')
+    if os.environ.get('RESET_ACCESS_CODE') == '1':  # recovery switch: clears the Reports/Admin access code so a new one can be created
+        c.execute("delete from settings where k in ('admincode','reportscode')"); c.execute('update sessions set unlocked=0, unlocked_r=0')
+        print('*** Access code was reset. Remove the RESET_ACCESS_CODE setting after you create a new code. ***')
     return c
 
 def overlap(c, aid, n):
@@ -114,6 +117,18 @@ class H(BaseHTTPRequestHandler):
         u = self.user(c)
         if not u: raise ApiErr(401, 'Sign in required')
         role = u['role']
+        def msg_rows(pid=None):
+            rows = []
+            for x in c.execute("select id,data from docs where col='messages'"):
+                d = json.loads(x['data'])
+                if pid is None or d.get('patientId') == pid: d['id'] = x['id']; rows.append(d)
+            rows.sort(key=lambda d: d.get('ts', 0)); return rows
+        def msg_save(d):
+            i = d.pop('id'); c.execute("insert or replace into docs values('messages',?,?)", (i, json.dumps(d))); d['id'] = i
+        def clean_text(b):
+            t = str(b.get('text', '')).strip()
+            if not t or len(t) > 1000: raise ApiErr(400, 'Write a message of 1 to 1000 characters')
+            return t
         if role == 'patient' and not (p in ('/api/me', '/api/logout', '/api/password') or p.startswith('/api/patient/')):
             raise ApiErr(403, 'Not allowed')
         if p.startswith('/api/patient/'):
@@ -135,7 +150,8 @@ class H(BaseHTTPRequestHandler):
                     a = json.loads(x['data'])
                     if a.get('patientId') == pid:
                         reqs.append({'id': x['id'], 'date': a.get('date'), 'start': a.get('start'), 'proc': a.get('proc'), 'note': a.get('note', ''), 'status': a.get('status'), 'created': a.get('created', '')})
-                return self.out(200, {'profile': {k: pr.get(k, '') for k in ('name', 'phone', 'email', 'address')}, 'appts': appts, 'requests': reqs})
+                return self.out(200, {'profile': {k: pr.get(k, '') for k in ('name', 'phone', 'email', 'address')}, 'appts': appts, 'requests': reqs,
+                                      'unread': sum(1 for d in msg_rows(pid) if d['from'] == 'staff' and not d.get('readByPatient'))})
             if p == '/api/patient/profile' and m == 'POST':
                 b = self.body(); pr = own_patient()
                 if not pr: raise ApiErr(404, 'Record not found')
@@ -154,6 +170,43 @@ class H(BaseHTTPRequestHandler):
                 rid = uuid.uuid4().hex[:12]
                 c.execute("insert into docs values('requests',?,?)", (rid, json.dumps({'patientId': pid, 'patientName': pr.get('name', u['name']), 'date': d, 'start': st, 'proc': proc,
                           'note': str(b.get('note', ''))[:300].strip(), 'status': 'pending', 'created': time.strftime('%Y-%m-%d %H:%M', time.gmtime())})))
+                return self.out(200, {'ok': 1})
+            if p == '/api/patient/messages' and m == 'GET':
+                return self.out(200, [{'id': d['id'], 'from': d['from'], 'staff': d.get('staffName', ''), 'text': d['text'], 'ts': d['ts'], 'read': bool(d.get('readByPatient'))} for d in msg_rows(pid)])
+            if p == '/api/patient/messages/read' and m == 'POST':
+                for d in msg_rows(pid):
+                    if d['from'] == 'staff' and not d.get('readByPatient'): d['readByPatient'] = True; msg_save(d)
+                return self.out(200, {'ok': 1})
+            if p == '/api/patient/message' and m == 'POST':
+                t = clean_text(self.body()); now = time.time()
+                if sum(1 for d in msg_rows(pid) if d['from'] == 'patient' and now - d.get('ts', 0) < 600) >= 10: raise ApiErr(429, 'You are sending messages too quickly. Please wait a few minutes.')
+                nm = own_patient().get('name', u['name'])
+                msg_save({'id': uuid.uuid4().hex[:12], 'patientId': pid, 'patientName': nm, 'from': 'patient', 'text': t, 'ts': now, 'readByStaff': False, 'readByPatient': True})
+                return self.out(200, {'ok': 1})
+            raise ApiErr(404, 'Not found')
+        if p.startswith('/api/messages'):
+            if role not in ('admin', 'receptionist'): raise ApiErr(403, 'Not allowed')
+            if p == '/api/messages/summary' and m == 'GET':
+                th = {}
+                for d in msg_rows():
+                    t = th.setdefault(d['patientId'], {'patientId': d['patientId'], 'name': d.get('patientName', ''), 'last': '', 'ts': 0, 'unread': 0})
+                    t['last'] = d['text'][:80]; t['ts'] = d['ts']; t['lastFrom'] = d['from']
+                    if d['from'] == 'patient' and not d.get('readByStaff'): t['unread'] += 1
+                lst = sorted(th.values(), key=lambda t: -t['ts'])
+                return self.out(200, {'threads': lst, 'unread': sum(t['unread'] for t in lst)})
+            if m != 'POST': raise ApiErr(404, 'Not found')
+            b = self.body(); ptid = str(b.get('patientId', ''))
+            prow = c.execute("select data from docs where col='patients' and id=?", (ptid,)).fetchone()
+            if not prow: raise ApiErr(404, 'Patient not found')
+            if p == '/api/messages/thread':
+                return self.out(200, [{'id': d['id'], 'from': d['from'], 'staff': d.get('staffName', ''), 'text': d['text'], 'ts': d['ts'], 'read': bool(d.get('readByStaff'))} for d in msg_rows(ptid)])
+            if p == '/api/messages/read':
+                for d in msg_rows(ptid):
+                    if d['from'] == 'patient' and not d.get('readByStaff'): d['readByStaff'] = True; msg_save(d)
+                return self.out(200, {'ok': 1})
+            if p == '/api/messages/send':
+                t = clean_text(b)
+                msg_save({'id': uuid.uuid4().hex[:12], 'patientId': ptid, 'patientName': json.loads(prow[0]).get('name', ''), 'from': 'staff', 'staffName': u['name'], 'text': t, 'ts': time.time(), 'readByStaff': True, 'readByPatient': False})
                 return self.out(200, {'ok': 1})
             raise ApiErr(404, 'Not found')
         if p.startswith('/api/patientlogin') or p == '/api/patientlogins':
