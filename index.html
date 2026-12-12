@@ -38,9 +38,10 @@ const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36);
 const ST=['booked','confirmed','done','cancelled','no-show'],PROCS=['Check-up','Cleaning','Filling','Extraction','Root canal','Crown','Braces adjustment','Whitening','X-ray','Denture'];
 const CATS=['Supplies','Rent','Utilities','Salaries','Equipment','Lab fees','Other'],METH=['Cash','Card','GCash','Bank transfer'];
 const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-let S={staff:[],patients:[],appts:[],pay:[],exp:[],reqs:[]},reqSub=false,MS={threads:[],unread:0},mpid=null,MT=[],mdraft='',mkey='',lmsgT='',PL={},plMsg='',tmpPw='',tmpUn='',db,me,isAdm=false,role=null,ready=false,expSub=false;
+let S={staff:[],patients:[],appts:[],pay:[],exp:[],reqs:[],plans:[]},reqSub=false,MS={threads:[],unread:0},mpid=null,MT=[],mdraft='',mkey='',lmsgT='',PL={},plMsg='',tmpPw='',tmpUn='',db,me,isAdm=false,role=null,ready=false,expSub=false;
 let tab='',at='staff',view='all',af='all',aq='',date=today,q='',pid=null,rm=today.slice(0,7),ry=+today.slice(0,4),mine=null,pf='all';
 const pn=a=>(S.patients.find(p=>p.id===a.patientId)||{}).name||a.patientName||'?';
+const planPaid=p=>sum(p.entries||[],e=>e.amount),planIn=m=>sum(S.plans,p=>sum((p.entries||[]).filter(e=>e.date.startsWith(m)),e=>e.amount));
 const payOf=id=>(S.pay.find(p=>p.id===id)||{}).paid||0;
 const opts=(arr,sel)=>arr.map(x=>`<option${x===sel?' selected':''}>${esc(x)}</option>`).join('');
 const sum=(arr,f)=>arr.reduce((t,x,i)=>t+(+f(x,i)||0),0);
@@ -56,7 +57,7 @@ function paint(){
   if(!ready)return;
   role=isAdm?'admin':(S.staff.find(s=>s.id===me.id)||{}).role||null;
   if(role==='admin'&&!expSub){expSub=true;sub('expenses','exp')}
-  if((role==='admin'||role==='receptionist')&&!reqSub){reqSub=true;sub('requests','reqs')}
+  if((role==='admin'||role==='receptionist')&&!reqSub){reqSub=true;sub('requests','reqs');sub('plans','plans')}
   $('#who').textContent=me.name?me.name+(role?' · '+role:''):(role||'');
   if(!role){$('#nav').innerHTML='';$('#main').innerHTML='<div class="card"><h2>No access yet</h2><p>Your account has not been given a role. Ask the clinic admin to add you under Staff as a dentist or receptionist.</p></div>';return}
   const t=ALLOW[role];if(!t.includes(tab))tab=t[0];
@@ -117,13 +118,25 @@ async function loadPL(){if(role==='dentist')return;try{PL=await api('GET','/api/
 function portalCard(p){if(role==='dentist')return'';const un=PL[p.id],m=plMsg?`<p class="pos" style="font-weight:600;background:var(--ac2);border:1px solid var(--ac);border-radius:8px;padding:8px 10px">${esc(plMsg)}</p>`:'';
   if(un)return`<div class="card"><h3>Patient portal login</h3><p>Username: <b>${esc(un)}</b> <button type="button" data-a="msgopen" data-id="${p.id}">Message patient</button></p>${m}<form data-f="plreset" data-id="${p.id}" class="bar"><input name="password" value="${esc(tmpPw)}" minlength="8" required style="flex:1" autocomplete="off"><button class="pr">Reset password</button></form><div id="err"></div><button class="x" data-a="plremove" data-id="${p.id}">Remove login</button></div>`;
   return`<div class="card"><h3>Patient portal login</h3><p class="mu">Give this patient a username and a temporary password. They sign in from the front page with "Patient".</p>${m}<form data-f="plogin" data-id="${p.id}"><div class="r2"><label>Username<input name="username" value="${esc(tmpUn)}" autocapitalize="none" required></label><label>Temporary password<input name="password" value="${esc(tmpPw)}" minlength="8" required autocomplete="off"></label></div><div id="err"></div><button class="pr">Create login</button></form></div>`}
+const bar=(a,t)=>`<div class="hb"><i style="width:${Math.min(100,t?a/t*100:0)}%"></i></div>`;
+function plansCard(p){if(role==='dentist')return'';const L=S.plans.filter(x=>x.patientId===p.id).sort((a,b)=>(b.created||'').localeCompare(a.created||''));
+  const one=x=>{const pd=planPaid(x),bl=Math.max(0,x.total-pd),es=[...(x.entries||[])].sort((a,b)=>a.date.localeCompare(b.date));
+    return`<div class="card" style="margin:10px 0"><div class="bar"><b>${esc(x.title)}</b><span class="sp"></span><span class="${bl>0?'bal':'pos'}">${bl>0?'Remaining '+P(bl):'✓ Fully paid'}</span></div>
+    <p class="mu">Total ${P(x.total)} · Paid ${P(pd)}</p>${bar(pd,x.total)}
+    <div class="sc"><table><tr><th>Date paid</th><th>Amount</th><th>Method</th><th>Note</th><th></th></tr>${es.map(e=>`<tr><td>${e.date}</td><td>${P(e.amount)}</td><td>${esc(e.method||'')}</td><td>${esc(e.note||'')}</td><td><button class="x" data-a="planpaydel" data-id="${x.id}" data-eid="${e.id}">✕</button></td></tr>`).join('')||'<tr><td colspan=5 class="mu">No payments yet.</td></tr>'}</table></div>
+    ${bl>0?`<form data-f="planpay" data-id="${x.id}"><h4 style="margin:10px 0 4px">Record a payment</h4><div class="r2"><label>Date<input type="date" name="date" value="${today}" required></label><label>Amount (₱)<input type="number" name="amount" min="0.01" max="${bl}" step="0.01" placeholder="up to ${bl}" required></label></div>
+    <div class="r2"><label>Method<select name="method">${opts(METH)}</select></label><label>Note (optional)<input name="note" placeholder="e.g. Adjustment 3"></label></div><div id="err"></div><button class="pr">Save payment</button></form>`:''}
+    <details style="margin-top:8px"><summary class="mu">Edit plan</summary><form data-f="planedit" data-id="${x.id}" class="bar"><input name="title" value="${esc(x.title)}" required style="flex:1"><input type="number" name="total" value="${x.total}" min="0.01" step="0.01" required style="width:130px"><button>Save</button></form><div id="err"></div><button class="x" data-a="plandel" data-id="${x.id}">Delete plan</button></details></div>`};
+  return`<div class="card"><h3>Installment plans</h3>${L.map(one).join('')||'<p class="mu">No installment plan. Use this for treatments paid in parts, such as braces.</p>'}
+  <details${L.length?'':' open'}><summary><b>＋ New installment plan</b></summary><form data-f="plannew" data-id="${p.id}"><div class="r2"><label>Service<input name="title" placeholder="e.g. Teeth braces" required></label><label>Total amount (₱)<input type="number" name="total" min="0.01" step="0.01" required></label></div>
+  <div class="r2"><label>Down payment (₱, optional)<input type="number" name="down" min="0" step="0.01"></label><label>Method<select name="method">${opts(METH)}</select></label></div><label>Date of down payment<input type="date" name="date" value="${today}"></label><div id="err"></div><button class="pr">Create plan</button></form></details></div>`}
 function vPat(){
   if(pid){const p=S.patients.find(x=>x.id===pid);if(!p){pid=null;return vPat()}
     const h=S.appts.filter(a=>a.patientId===pid).sort((a,b)=>(b.date+b.start).localeCompare(a.date+a.start));
     const owe=sum(h.filter(a=>a.status!=='cancelled'),a=>a.price-payOf(a.id));
     return`<div class="bar"><button data-a="back">‹ All patients</button><span class="sp"></span><button data-a="editpat" data-id="${p.id}">Edit profile</button></div>
     <div class="card"><h2>${esc(p.name)}</h2><p>${esc(p.phone)} ${p.email?'· '+esc(p.email):''}<br>${p.dob?'Born '+esc(p.dob)+'<br>':''}${esc(p.address)}</p>${p.notes?`<p><b>Medical notes:</b> ${esc(p.notes)}</p>`:''}${owe>0?`<p class="bal">Outstanding balance: ${P(owe)}</p>`:''}</div>
-    ${portalCard(p)}<div class="card"><h2>Visit history</h2><div class="sc"><table><tr><th>Date</th><th>Procedure</th><th>Dentist</th><th>Status</th><th>Charge</th><th>Paid</th><th>Notes</th></tr>${h.map(a=>`<tr data-a="appt" data-id="${a.id}"><td>${a.date}<br><small>${a.start}</small></td><td>${esc(a.proc)}</td><td>${esc(a.dentistName)}</td><td>${a.status}</td><td>${P(a.price)}</td><td>${P(payOf(a.id))}</td><td>${esc(a.notes)}</td></tr>`).join('')||'<tr><td colspan=7 class="mu">No visits yet.</td></tr>'}</table></div></div>`}
+    ${plansCard(p)}${portalCard(p)}<div class="card"><h2>Visit history</h2><div class="sc"><table><tr><th>Date</th><th>Procedure</th><th>Dentist</th><th>Status</th><th>Charge</th><th>Paid</th><th>Notes</th></tr>${h.map(a=>`<tr data-a="appt" data-id="${a.id}"><td>${a.date}<br><small>${a.start}</small></td><td>${esc(a.proc)}</td><td>${esc(a.dentistName)}</td><td>${a.status}</td><td>${P(a.price)}</td><td>${P(payOf(a.id))}</td><td>${esc(a.notes)}</td></tr>`).join('')||'<tr><td colspan=7 class="mu">No visits yet.</td></tr>'}</table></div></div>`}
   return`<div class="bar"><input id="q" placeholder="Search name or phone" value="${esc(q)}" style="flex:1"><button class="pr" data-a="editpat">+ New patient</button></div><div class="card sc" id="plist">${plist()}</div>`;
 }
 function plist(){const l=S.patients.filter(p=>(p.name+' '+p.phone).toLowerCase().includes(q.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));
@@ -138,7 +151,7 @@ function vPay(){
   let l=S.appts.filter(a=>a.price>0&&a.status!=='cancelled'&&a.date.startsWith(rm)).sort((a,b)=>b.date.localeCompare(a.date));
   const tot=sum(l,a=>payOf(a.id)),bill=sum(l,a=>a.price);if(pf==='bal')l=l.filter(a=>a.price-payOf(a.id)>0);
   return`<div class="bar"><input type="month" value="${rm}" data-a="setm"><select data-a="setpf"><option value="all"${pf==='all'?' selected':''}>All visits</option><option value="bal"${pf==='bal'?' selected':''}>With balance only</option></select></div>
-  <div class="kp"><div>Billed<b>${P(bill)}</b></div><div>Collected<b class="pos">${P(tot)}</b></div><div>Outstanding<b class="bal">${P(bill-tot)}</b></div></div>
+  <div class="kp"><div>Billed<b>${P(bill)}</b></div><div>Collected<b class="pos">${P(tot)}</b></div><div>Outstanding<b class="bal">${P(bill-tot)}</b></div><div>Installments received<b class="pos">${P(planIn(rm))}</b></div></div>
   <div class="card sc"><p class="mu">Payments are recorded on the appointment, so tap a row to add or edit one.</p><table><tr><th>Date</th><th>Patient</th><th>Procedure</th><th>Charge</th><th>Paid</th><th>Balance</th><th>Method</th></tr>${l.map(a=>{const p=payOf(a.id),b=a.price-p;return`<tr data-a="appt" data-id="${a.id}"><td>${a.date}</td><td>${esc(pn(a))}</td><td>${esc(a.proc)}</td><td>${P(a.price)}</td><td>${P(p)}</td><td class="${b>0?'bal':''}">${b>0?P(b):'Paid'}</td><td>${esc((S.pay.find(x=>x.id===a.id)||{}).method||'')}</td></tr>`}).join('')||'<tr><td colspan=7 class="mu">Nothing for this month.</td></tr>'}</table></div>`}
 /* ---------- Expenses ---------- */
 function vExp(){const l=S.exp.filter(e=>e.date.startsWith(rm)).sort((a,b)=>b.date.localeCompare(a.date));
@@ -147,7 +160,7 @@ function vExp(){const l=S.exp.filter(e=>e.date.startsWith(rm)).sort((a,b)=>b.dat
   <div class="bar"><input type="month" value="${rm}" data-a="setm"><b>Total: ${P(sum(l,e=>e.amt))}</b></div>
   <div class="card sc"><table><tr><th>Date</th><th>Category</th><th>Description</th><th>Amount</th><th></th></tr>${l.map(e=>`<tr><td>${e.date}</td><td>${esc(e.cat)}</td><td>${esc(e.d)}</td><td>${P(e.amt)}</td><td><button class="x" data-a="delexp" data-id="${e.id}">✕</button></td></tr>`).join('')||'<tr><td colspan=5 class="mu">No expenses this month.</td></tr>'}</table></div>`}
 /* ---------- Reports ---------- */
-const mStats=m=>{const A=S.appts.filter(a=>a.date.startsWith(m)),E=S.exp.filter(e=>e.date.startsWith(m)),inc=sum(A,a=>payOf(a.id)),ex=sum(E,e=>e.amt);return{A,E,inc,ex,net:inc-ex}};
+const mStats=m=>{const A=S.appts.filter(a=>a.date.startsWith(m)),E=S.exp.filter(e=>e.date.startsWith(m)),inc=sum(A,a=>payOf(a.id))+planIn(m),ex=sum(E,e=>e.amt);return{A,E,inc,ex,net:inc-ex}};
 function vRep(){
   const m=mStats(rm),done=m.A.filter(a=>a.status==='done'),pts=new Set(done.map(a=>a.patientId)).size,pr={};
   done.forEach(a=>{const r=pr[a.proc]=pr[a.proc]||{n:0,v:0};r.n++;r.v+=payOf(a.id)});
@@ -196,6 +209,8 @@ const A={
  ptsel:e=>{const on=!$('#ptw').hidden&&e.value==='__new__';$('#npw').hidden=!on;$('#npw input[name=npname]').required=on},
  procsel:e=>{$('#po').hidden=e.value!=='Others'},setaf:e=>{af=e.value;paint()},
  markpaid:async e=>{const f=e.closest('form');try{const aid=await saveAppt(f,f.dataset.id||null,true);if(aid)payForm(aid,+new FormData(f).get('price')||0)}catch(x){err('Could not save: '+(x.message||'error'))}},close:closeModal,
+ plandel:async e=>{if(arm(e))return;await db.doc('plans/'+e.dataset.id).delete()},
+ planpaydel:async e=>{if(arm(e))return;const pl=S.plans.find(x=>x.id===e.dataset.id);if(pl)await db.doc('plans/'+pl.id).update({entries:pl.entries.filter(x=>x.id!==e.dataset.eid)})},
  delappt:async e=>{if(arm(e))return;await db.doc('pay/'+e.dataset.id).delete();await db.doc('appts/'+e.dataset.id).delete();closeModal()},
  openpat:e=>{pid=e.dataset.id;plMsg='';tmpPw=rndPw();const pp=S.patients.find(x=>x.id===pid)||{name:''};tmpUn=(pp.name||'').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,14)+Math.floor(10+Math.random()*90);loadPL();paint()},back:()=>{pid=null;plMsg='';paint()},
  reqbook:e=>{const r=S.reqs.find(x=>x.id===e.dataset.id);if(r)apptForm(null,{reqId:r.id,patientId:r.patientId,date:r.date,start:r.start,proc:r.proc,notes:r.note?'Patient note: '+r.note:''})},
@@ -239,6 +254,11 @@ const F={
  async appt(f,id){if(await saveAppt(f,id))closeModal()},
  async pay(f,id){const v=Object.fromEntries(new FormData(f)),amt=+v.amount;if(!(amt>0))return err('Enter the amount received.');const paid=(+f.dataset.paid||0)+amt,price=+f.dataset.price||0;
   await db.doc('pay/'+id).set({paid,method:v.method,upd:today});if(price<paid)await db.doc('appts/'+id).update({price:paid});closeModal()},
+ async plannew(f,pid){const v=Object.fromEntries(new FormData(f)),total=+v.total,down=+v.down||0;if(!(total>0))return err('Enter the total amount.');if(down>total)return err('Down payment is more than the total.');
+  const en=down>0?[{id:uid(),date:v.date||today,amount:down,method:v.method,note:'Down payment'}]:[];await db.doc('plans/'+uid()).set({patientId:pid,title:v.title.trim(),total,created:today,entries:en})},
+ async planpay(f,id){const v=Object.fromEntries(new FormData(f)),pl=S.plans.find(x=>x.id===id),amt=+v.amount;if(!pl)return;if(!(amt>0))return err('Enter the amount.');if(amt>Math.round((pl.total-planPaid(pl))*100)/100+0.001)return err('That is more than the remaining balance.');
+  await db.doc('plans/'+id).update({entries:[...(pl.entries||[]),{id:uid(),date:v.date||today,amount:amt,method:v.method,note:(v.note||'').trim()}]})},
+ async planedit(f,id){const v=Object.fromEntries(new FormData(f)),pl=S.plans.find(x=>x.id===id);if(!pl)return;if(+v.total<planPaid(pl))return err('Total cannot be less than what was already paid ('+P(planPaid(pl))+').');await db.doc('plans/'+id).update({title:v.title.trim(),total:+v.total})},
  async pat(f,id){const v=Object.fromEntries(new FormData(f));await db.doc('patients/'+(id||uid())).set({name:v.name.trim(),phone:v.phone,email:v.email,dob:v.dob,address:v.address,notes:v.notes});closeModal()},
  async exp(f){const v=Object.fromEntries(new FormData(f));await db.doc('expenses/'+uid()).set({date:v.date,cat:v.cat,d:v.d,amt:+v.amt});f.reset()},
  async unlock(f,sc){sc=sc||'admin';const v=Object.fromEntries(new FormData(f));await api('POST','/api/'+sc+'code/unlock',{code:v.code});if(sc==='admin')gate.unlocked=true;else gate.repUnlocked=true;paint()},
@@ -289,8 +309,12 @@ const pcard=a=>`<div class="ap s-${a.status.replace('-','')}"><b>${a.start}–${
 const pgrp=l=>{let d='',h='';l.forEach(a=>{if(a.date!==d){d=a.date;h+=`<h4 class="dh">${fd(d)}</h4>`}h+=pcard(a)});return h||'<p class="mu">None.</p>'};
 function pAppts(){const k=a=>a.date+a.start,up=PD.appts.filter(a=>a.date>=today&&(a.status==='booked'||a.status==='confirmed')).sort((x,y)=>k(x).localeCompare(k(y))),past=PD.appts.filter(a=>!up.includes(a)).sort((x,y)=>k(y).localeCompare(k(x)));
   return`<div class="card"><h2>Upcoming appointments</h2>${pgrp(up)}</div><div class="card"><h2>Past visits</h2>${pgrp(past)}</div>`}
+function pPlans(){const L=PD.plans||[];if(!L.length)return'';
+  return L.map(x=>{const es=[...x.entries].sort((a,b)=>a.date.localeCompare(b.date)),pd=sum(es,e=>e.amount),bl=Math.max(0,x.total-pd);
+    return`<div class="card"><h3>${esc(x.title)} · installment plan</h3><div class="kp"><div>Total<b>${P(x.total)}</b></div><div>Paid so far<b class="pos">${P(pd)}</b></div><div>Remaining balance<b class="${bl>0?'bal':'pos'}">${bl>0?P(bl):'Fully paid'}</b></div></div>${bar(pd,x.total)}
+    <div class="sc"><table><tr><th>Date paid</th><th>Amount</th><th>Method</th><th>Note</th></tr>${es.map(e=>`<tr><td>${e.date}</td><td>${P(e.amount)}</td><td>${esc(e.method||'')}</td><td>${esc(e.note||'')}</td></tr>`).join('')||'<tr><td colspan=4 class="mu">No payments yet.</td></tr>'}</table></div></div>`}).join('')}
 function pPay(){const l=PD.appts.filter(a=>a.price>0&&a.status!=='cancelled').sort((a,b)=>b.date.localeCompare(a.date)),owe=sum(l,a=>Math.max(0,a.price-a.paid));
-  return`<div class="kp"><div>Total billed<b>${P(sum(l,a=>a.price))}</b></div><div>Total paid<b class="pos">${P(sum(l,a=>a.paid))}</b></div><div>Balance to pay<b class="${owe>0?'bal':'pos'}">${P(owe)}</b></div></div>
+  return pPlans()+`<div class="kp"><div>Total billed<b>${P(sum(l,a=>a.price))}</b></div><div>Total paid<b class="pos">${P(sum(l,a=>a.paid))}</b></div><div>Balance to pay<b class="${owe>0?'bal':'pos'}">${P(owe)}</b></div></div>
   <div class="card sc"><table><tr><th>Date</th><th>Procedure</th><th>Charge</th><th>Paid</th><th>Balance</th></tr>${l.map(a=>{const b=a.price-a.paid;return`<tr><td>${a.date}</td><td>${esc(a.proc)}</td><td>${P(a.price)}</td><td>${P(a.paid)}</td><td class="${b>0?'bal':''}">${b>0?P(b):'Paid'}</td></tr>`}).join('')||'<tr><td colspan=5 class="mu">No charges yet.</td></tr>'}</table></div>`}
 const pm=()=>pMsg?`<p class="pos" style="font-weight:600;background:var(--ac2);border:1px solid var(--ac);border-radius:8px;padding:8px 10px">${esc(pMsg)}</p>`:'';
 function pReq(){const tm=[...Array(19)].map((_,i)=>hm(540+i*30));

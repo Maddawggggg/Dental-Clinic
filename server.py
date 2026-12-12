@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Dental clinic web system: Python standard library + SQLite, no installs needed.
 Run: python3 server.py   (then open http://localhost:8000)"""
-import sqlite3, json, os, sys, re, secrets, hashlib, hmac, time, uuid, socket
+import sqlite3, json, os, sys, re, secrets, hashlib, hmac, time, uuid, socket, smtplib, threading
+from email.message import EmailMessage
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 
@@ -12,8 +13,38 @@ PROXY = os.environ.get('TRUST_PROXY') == '1'  # set to 1 when behind a host/prox
 FAILS = {}
 ROLES = {'admin', 'receptionist', 'dentist'}
 ALL = ROLES
-READ = {'expenses': {'admin'}, 'requests': {'admin', 'receptionist'}}  # every other collection: any signed-in role
-WRITE = {'patients': ALL, 'appts': ALL, 'pay': {'admin', 'receptionist'}, 'staff': {'admin'}, 'expenses': {'admin'}, 'requests': {'admin', 'receptionist'}}
+READ = {'expenses': {'admin'}, 'requests': {'admin', 'receptionist'}, 'plans': {'admin', 'receptionist'}}  # every other collection: any signed-in role
+WRITE = {'patients': ALL, 'appts': ALL, 'pay': {'admin', 'receptionist'}, 'staff': {'admin'}, 'expenses': {'admin'}, 'requests': {'admin', 'receptionist'}, 'plans': {'admin', 'receptionist'}}
+
+# ---- email notifications (optional): set SMTP_HOST, SMTP_USER, SMTP_PASS, NOTIFY_EMAIL in the host's settings ----
+MAIL_LAST = {}
+def mail_on(): return bool(os.environ.get('SMTP_HOST') and os.environ.get('NOTIFY_EMAIL'))
+def _clean(t): return re.sub(r'[\r\n]+', ' ', str(t))[:150]
+def _smtp_send(to_list, subject, body):
+    host, port = os.environ['SMTP_HOST'], int(os.environ.get('SMTP_PORT', '587'))
+    user, pw = os.environ.get('SMTP_USER', ''), os.environ.get('SMTP_PASS', '')
+    msg = EmailMessage(); msg['Subject'] = _clean(subject); msg['From'] = os.environ.get('SMTP_FROM') or user; msg['To'] = ', '.join(to_list); msg.set_content(body)
+    s = smtplib.SMTP_SSL(host, port, timeout=15) if port == 465 else smtplib.SMTP(host, port, timeout=15)
+    try:
+        s.ehlo()
+        if port != 465 and s.has_extn('starttls'): s.starttls(); s.ehlo()
+        if user: s.login(user, pw)
+        s.send_message(msg)
+    finally:
+        try: s.quit()
+        except Exception: pass
+def notify(to_list, subject, body, key=None, gap=0):
+    """Send in the background; never raises. key+gap throttles repeats (seconds)."""
+    to_list = [t for t in to_list if t and re.fullmatch(r'[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+', t)]
+    if not os.environ.get('SMTP_HOST') or not to_list: return
+    if key:
+        if time.time() - MAIL_LAST.get(key, 0) < gap: return
+        MAIL_LAST[key] = time.time()
+    def run():
+        try: _smtp_send(to_list, subject, body)
+        except Exception as e: print('email failed:', type(e).__name__, str(e)[:120])
+    threading.Thread(target=run, daemon=True).start()
+def staff_emails(): return [x.strip() for x in os.environ.get('NOTIFY_EMAIL', '').split(',') if x.strip()]
 
 class ApiErr(Exception):
     def __init__(s, code, msg): s.code, s.msg = code, msg
@@ -125,6 +156,12 @@ class H(BaseHTTPRequestHandler):
             rows.sort(key=lambda d: d.get('ts', 0)); return rows
         def msg_save(d):
             i = d.pop('id'); c.execute("insert or replace into docs values('messages',?,?)", (i, json.dumps(d))); d['id'] = i
+        def site_url():
+            return os.environ.get('SITE_URL') or (('https://' if PROXY else 'http://') + (self.headers.get('Host') or 'localhost'))
+        def tell_patient(ptid, subject, body, key=None, gap=0):
+            if os.environ.get('PATIENT_EMAILS', '1') == '0': return
+            r = c.execute("select data from docs where col='patients' and id=?", (ptid,)).fetchone()
+            if r: notify([json.loads(r[0]).get('email', '').strip()], subject, body + '\n\nPetten Dental Clinic\n' + site_url(), key, gap)
         def clean_text(b):
             t = str(b.get('text', '')).strip()
             if not t or len(t) > 1000: raise ApiErr(400, 'Write a message of 1 to 1000 characters')
@@ -150,7 +187,13 @@ class H(BaseHTTPRequestHandler):
                     a = json.loads(x['data'])
                     if a.get('patientId') == pid:
                         reqs.append({'id': x['id'], 'date': a.get('date'), 'start': a.get('start'), 'proc': a.get('proc'), 'note': a.get('note', ''), 'status': a.get('status'), 'created': a.get('created', '')})
-                return self.out(200, {'profile': {k: pr.get(k, '') for k in ('name', 'phone', 'email', 'address')}, 'appts': appts, 'requests': reqs,
+                plans = []
+                for x in c.execute("select id,data from docs where col='plans'"):
+                    a = json.loads(x['data'])
+                    if a.get('patientId') == pid:
+                        plans.append({'id': x['id'], 'title': a.get('title', ''), 'total': a.get('total', 0), 'created': a.get('created', ''),
+                                      'entries': [{'date': e.get('date', ''), 'amount': e.get('amount', 0), 'method': e.get('method', ''), 'note': e.get('note', '')} for e in a.get('entries', [])]})
+                return self.out(200, {'profile': {k: pr.get(k, '') for k in ('name', 'phone', 'email', 'address')}, 'appts': appts, 'requests': reqs, 'plans': plans,
                                       'unread': sum(1 for d in msg_rows(pid) if d['from'] == 'staff' and not d.get('readByPatient'))})
             if p == '/api/patient/profile' and m == 'POST':
                 b = self.body(); pr = own_patient()
@@ -170,6 +213,7 @@ class H(BaseHTTPRequestHandler):
                 rid = uuid.uuid4().hex[:12]
                 c.execute("insert into docs values('requests',?,?)", (rid, json.dumps({'patientId': pid, 'patientName': pr.get('name', u['name']), 'date': d, 'start': st, 'proc': proc,
                           'note': str(b.get('note', ''))[:300].strip(), 'status': 'pending', 'created': time.strftime('%Y-%m-%d %H:%M', time.gmtime())})))
+                notify(staff_emails(), 'New appointment request: ' + _clean(pr.get('name', u['name'])), 'Patient: %s\nPreferred: %s at %s\nProcedure: %s\n\nOpen the portal to book or decline it:\n%s' % (_clean(pr.get('name', u['name'])), d, st, proc, site_url()))
                 return self.out(200, {'ok': 1})
             if p == '/api/patient/messages' and m == 'GET':
                 return self.out(200, [{'id': d['id'], 'from': d['from'], 'staff': d.get('staffName', ''), 'text': d['text'], 'ts': d['ts'], 'read': bool(d.get('readByPatient'))} for d in msg_rows(pid)])
@@ -181,6 +225,7 @@ class H(BaseHTTPRequestHandler):
                 t = clean_text(self.body()); now = time.time()
                 if sum(1 for d in msg_rows(pid) if d['from'] == 'patient' and now - d.get('ts', 0) < 600) >= 10: raise ApiErr(429, 'You are sending messages too quickly. Please wait a few minutes.')
                 nm = own_patient().get('name', u['name'])
+                notify(staff_emails(), 'New message from ' + _clean(nm), 'You have a new message from %s in the clinic portal.\nOpen the Messages tab to read and reply:\n%s' % (_clean(nm), site_url()), 'pm' + pid, 300)
                 msg_save({'id': uuid.uuid4().hex[:12], 'patientId': pid, 'patientName': nm, 'from': 'patient', 'text': t, 'ts': now, 'readByStaff': False, 'readByPatient': True})
                 return self.out(200, {'ok': 1})
             raise ApiErr(404, 'Not found')
@@ -206,6 +251,7 @@ class H(BaseHTTPRequestHandler):
                 return self.out(200, {'ok': 1})
             if p == '/api/messages/send':
                 t = clean_text(b)
+                tell_patient(ptid, 'New message from Petten Dental Clinic', 'You have a new message from the clinic. Sign in to your patient account to read it.', 'sm' + ptid, 600)
                 msg_save({'id': uuid.uuid4().hex[:12], 'patientId': ptid, 'patientName': json.loads(prow[0]).get('name', ''), 'from': 'staff', 'staffName': u['name'], 'text': t, 'ts': time.time(), 'readByStaff': True, 'readByPatient': False})
                 return self.out(200, {'ok': 1})
             raise ApiErr(404, 'Not found')
@@ -240,6 +286,12 @@ class H(BaseHTTPRequestHandler):
             if not chk(str(b['old']), u['pw']): raise ApiErr(403, 'Current password is wrong')
             if len(str(b['new'])) < 8: raise ApiErr(400, 'New password must be at least 8 characters')
             c.execute('update users set pw=? where id=?', (hp(str(b['new'])), u['id'])); return self.out(200, {'ok': 1})
+        if p == '/api/email/test' and m == 'POST':
+            if role != 'admin': raise ApiErr(403, 'Admins only')
+            if not mail_on(): raise ApiErr(400, 'Email is not set up yet. Add SMTP_HOST, SMTP_USER, SMTP_PASS and NOTIFY_EMAIL in your host settings.')
+            try: _smtp_send(staff_emails(), 'Petten Dental Clinic: test email', 'This is a test. Email notifications are working.')
+            except Exception as e: raise ApiErr(400, 'Sending failed: %s %s' % (type(e).__name__, str(e)[:120]))
+            return self.out(200, {'ok': 1})
         if p == '/api/backup' and m == 'GET':
             if role != 'admin': raise ApiErr(403, 'Admins only')
             import tempfile
@@ -252,7 +304,7 @@ class H(BaseHTTPRequestHandler):
             c.execute('update sessions set unlocked=? where token=?', (time.time() + 1800, u['tok']))
         if p == '/api/me':
             return self.out(200, {'id': u['id'], 'name': u['name'], 'role': role, 'unlocked': role == 'admin' and unlocked(),
-                                  'codeSet': bool(c.execute("select 1 from settings where k='admincode'").fetchone()),
+                                  'codeSet': bool(c.execute("select 1 from settings where k='admincode'").fetchone()), 'mailOn': mail_on(),
                                   'repUnlocked': role == 'admin' and (u['unlr'] or 0) > time.time(),
                                   'repCodeSet': bool(c.execute("select 1 from settings where k='reportscode'").fetchone())})
         mt = re.fullmatch(r'/api/(admin|reports)code/(lock|unlock|set)', p)
@@ -304,6 +356,9 @@ class H(BaseHTTPRequestHandler):
                         if did == u['id']: raise ApiErr(400, 'You cannot remove yourself')
                         c.execute('delete from users where id=?', (did,)); c.execute('delete from sessions where uid=?', (did,))
                     if col == 'appts': c.execute("delete from docs where col='pay' and id=?", (did,))
+                    if col == 'patients':
+                        for x in c.execute("select id,data from docs where col='plans'").fetchall():
+                            if json.loads(x['data']).get('patientId') == did: c.execute("delete from docs where col='plans' and id=?", (x['id'],))
                     c.execute('delete from docs where col=? and id=?', (col, did))
                 else:
                     new = b if m == 'PUT' else {**(old or {}), **b}
@@ -312,12 +367,24 @@ class H(BaseHTTPRequestHandler):
                             if not old or old.get('dentistId') != u['id']: raise ApiErr(403, 'Not your appointment')
                             new = {**old, 'status': b.get('status', old['status']), 'notes': b.get('notes', old.get('notes', ''))}
                         overlap(c, did, new)
+                    if col == 'plans':
+                        try:
+                            new['total'] = round(float(new.get('total', 0)), 2)
+                            ents = new.get('entries', [])
+                            if not isinstance(ents, list) or len(ents) > 500: raise ValueError
+                            for e in ents: e['amount'] = round(float(e.get('amount', 0)), 2)
+                        except (ValueError, TypeError, AttributeError): raise ApiErr(400, 'Invalid plan')
+                        if new['total'] <= 0 or any(e['amount'] <= 0 for e in ents): raise ApiErr(400, 'Amounts must be more than zero')
+                        if round(sum(e['amount'] for e in ents), 2) > new['total']: raise ApiErr(400, 'Payments are more than the total')
                     if col == 'staff':
                         if new.get('role') not in ROLES: raise ApiErr(400, 'Invalid role')
                         if did == u['id'] and new['role'] != 'admin': raise ApiErr(400, 'You cannot change your own role')
                         c.execute('update users set role=?, name=? where id=?', (new['role'], new.get('name', ''), did))
                     c.execute('insert or replace into docs values(?,?,?)', (col, did, json.dumps(new)))
                 c.execute('COMMIT')
+                if col == 'requests' and m != 'DELETE' and old and new.get('status') != old.get('status') and new.get('status') in ('booked', 'declined'):
+                    if new['status'] == 'booked': tell_patient(new.get('patientId'), 'Your appointment request was approved', 'Good news: your appointment request for %s at %s was booked. Sign in to see the details.' % (new.get('date'), new.get('start')))
+                    else: tell_patient(new.get('patientId'), 'About your appointment request', 'We could not book your appointment request for %s at %s. Please send us a message or request another time.' % (new.get('date'), new.get('start')))
             except BaseException:
                 c.execute('ROLLBACK'); raise
             return self.out(200, {'ok': 1})
